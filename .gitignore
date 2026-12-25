@@ -1,0 +1,6 @@
+.DS_Store
+.claude/
+# Nunca subir copias de seguridad ni archivos de pagos.
+gastos-copia-*.json
+*.txt
+*.csv

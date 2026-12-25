@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Bloquea cualquier conexión a otros sitios: la app solo puede hablar consigo misma. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f3f4f1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1312" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Gastos">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Gastos</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="iconos/icono-180.png">
+  <link rel="icon" href="iconos/icono-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="vista" tabindex="-1"></main>
+
+  <nav id="barra" aria-label="Secciones">
+    <button type="button" data-vista="inicio"><span aria-hidden="true">🏡</span>Inicio</button>
+    <button type="button" data-vista="movimientos"><span aria-hidden="true">📋</span>Movimientos</button>
+    <button type="button" id="anadir" aria-label="Añadir movimiento">+</button>
+    <button type="button" data-vista="mes"><span aria-hidden="true">📊</span>Mes</button>
+    <button type="button" data-vista="ajustes"><span aria-hidden="true">⚙️</span>Ajustes</button>
+  </nav>
+
+  <dialog id="hoja" aria-labelledby="hoja-titulo"></dialog>
+  <div id="aviso" role="status" aria-live="polite"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

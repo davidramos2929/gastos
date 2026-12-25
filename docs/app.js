@@ -1,0 +1,492 @@
+import * as L from './logic.js';
+import { cargar, guardar } from './db.js';
+
+const $ = (s) => document.querySelector(s);
+const vista = $('#vista');
+const hoja = $('#hoja');
+
+let estado;
+let actual = 'inicio';
+let mes = L.isoLocal().slice(0, 7);
+let busqueda = '';
+
+// ---------- Utilidades de pantalla ----------
+
+/** Crea elementos sin usar innerHTML: el texto que escribes nunca se interpreta como código. */
+function h(etiqueta, props = {}, ...hijos) {
+  const el = document.createElement(etiqueta);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'color') el.style.setProperty('--c', v);
+    else if (k in el && typeof v !== 'string') el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  el.append(...hijos.flat().filter((x) => x !== null && x !== undefined && x !== false));
+  return el;
+}
+
+function svg(etiqueta, atributos) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', etiqueta);
+  for (const [k, v] of Object.entries(atributos)) el.setAttribute(k, v);
+  return el;
+}
+
+let temporizador;
+function avisar(texto) {
+  const a = $('#aviso');
+  a.textContent = texto;
+  a.classList.add('visible');
+  clearTimeout(temporizador);
+  temporizador = setTimeout(() => a.classList.remove('visible'), 2600);
+}
+
+/** Aplica un cambio sobre una copia; solo se da por bueno si se ha guardado. */
+async function cambiar(modificar) {
+  const copia = structuredClone(estado);
+  modificar(copia);
+  try {
+    await guardar(copia);
+  } catch {
+    alert('No se ha podido guardar. No se ha cambiado nada.');
+    return false;
+  }
+  estado = copia;
+  pintar();
+  return true;
+}
+
+const nMovimientos = (n) => `${n} ${n === 1 ? 'movimiento' : 'movimientos'}`;
+const categoria = (id) => estado.categorias.find((c) => c.id === id);
+const deTipo = (tipo) => estado.categorias.filter((c) => c.tipo === tipo);
+
+function abrirHoja(titulo, alGuardar, ...contenido) {
+  let ocupado = false;
+  const formulario = h('form', {
+    novalidate: '',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      if (ocupado || !alGuardar) return;
+      ocupado = true; // Evita duplicados si se toca "Guardar" dos veces.
+      try {
+        if (await alGuardar() !== false) hoja.close();
+      } finally {
+        ocupado = false;
+      }
+    },
+  },
+  h('header', {},
+    h('button', { type: 'button', class: 'enlace', onclick: () => hoja.close() }, alGuardar ? 'Cancelar' : 'Cerrar'),
+    h('h2', { id: 'hoja-titulo' }, titulo),
+    alGuardar ? h('button', { type: 'submit', class: 'enlace fuerte' }, 'Guardar') : h('span')),
+  h('div', { class: 'cuerpo' }, ...contenido));
+  hoja.replaceChildren(formulario);
+  if (!hoja.open) hoja.showModal();
+}
+
+// ---------- Alta y edición de movimientos ----------
+
+function editarMovimiento(id) {
+  const original = estado.movimientos.find((m) => m.id === id);
+  const m = original ? { ...original } : {
+    tipo: 'gasto', importe: null, categoriaId: null, comercio: '', fecha: L.isoLocal(),
+  };
+
+  const importe = h('input', {
+    class: 'importe', inputmode: 'decimal', autocomplete: 'off', placeholder: '0,00',
+    'aria-label': 'Importe en euros', enterkeyhint: 'done',
+    value: original ? L.importeEditable(m.importe) : '',
+  });
+  const comercio = h('input', {
+    type: 'text', autocomplete: 'off', maxlength: '60', value: m.comercio,
+    placeholder: 'Opcional', enterkeyhint: 'done', oninput: () => pintarSugerencias(),
+  });
+  const tipos = h('div', { class: 'segmentos' });
+  const categorias = h('div', { class: 'fichas' });
+  const sugerencias = h('div', { class: 'sugerencias' });
+  const fechaTexto = h('span', {});
+  const fecha = h('input', {
+    type: 'date', value: m.fecha, 'aria-label': 'Fecha', required: true,
+    onchange: () => ponerFecha(fecha.value || L.isoLocal()),
+    onclick: () => { try { fecha.showPicker(); } catch { /* iOS lo abre solo */ } },
+  });
+  const error = h('p', { class: 'error', role: 'alert' });
+
+  function ponerFecha(iso) {
+    m.fecha = iso;
+    fecha.value = iso;
+    fechaTexto.textContent = L.fechaEs(iso);
+  }
+
+  function pintarTipos() {
+    tipos.replaceChildren(...[['gasto', 'Gasto'], ['ingreso', 'Ingreso']].map(([t, nombre]) =>
+      h('button', {
+        type: 'button', 'aria-pressed': String(m.tipo === t),
+        onclick: () => {
+          if (m.tipo === t) return;
+          m.tipo = t;
+          m.categoriaId = null;
+          pintarTipos(); pintarCategorias(); pintarSugerencias();
+        },
+      }, nombre)));
+  }
+
+  function pintarCategorias() {
+    categorias.replaceChildren(...deTipo(m.tipo).map((c) =>
+      h('button', {
+        type: 'button', color: c.color, 'aria-pressed': String(m.categoriaId === c.id),
+        onclick: () => { m.categoriaId = c.id; error.textContent = ''; pintarCategorias(); },
+      }, h('span', { 'aria-hidden': 'true' }, c.icono), c.nombre)));
+  }
+
+  function pintarSugerencias() {
+    sugerencias.replaceChildren(...L.comerciosRecientes(estado, m.tipo, comercio.value, 4).map((s) =>
+      h('button', {
+        type: 'button',
+        onclick: () => {
+          comercio.value = s.comercio;
+          m.categoriaId ??= s.categoriaId;
+          pintarCategorias(); pintarSugerencias();
+        },
+      }, s.comercio)));
+  }
+
+  async function guardarMovimiento() {
+    const centimos = L.leerImporte(importe.value);
+    if (!centimos) { error.textContent = 'Escribe un importe mayor que cero, por ejemplo 12,50.'; importe.focus(); return false; }
+    if (!m.categoriaId) { error.textContent = 'Elige una categoría.'; categorias.scrollIntoView({ block: 'center' }); return false; }
+    const nuevo = {
+      ...m,
+      id: original?.id ?? L.nuevoId(),
+      creado: original?.creado ?? Date.now(),
+      importe: centimos,
+      comercio: comercio.value.trim(),
+    };
+    const bien = await cambiar((e) => {
+      const i = e.movimientos.findIndex((x) => x.id === nuevo.id);
+      if (i >= 0) e.movimientos[i] = nuevo;
+      else e.movimientos.push(nuevo);
+    });
+    if (bien) avisar(original ? 'Cambios guardados' : `${nuevo.tipo === 'gasto' ? 'Gasto' : 'Ingreso'} de ${L.euros(centimos)} guardado`);
+    return bien;
+  }
+
+  async function borrar() {
+    if (!confirm(`¿Borrar este movimiento de ${L.euros(original.importe)}?`)) return;
+    if (await cambiar((e) => { e.movimientos = e.movimientos.filter((x) => x.id !== id); })) {
+      hoja.close();
+      avisar('Movimiento borrado');
+    }
+  }
+
+  abrirHoja(original ? 'Editar' : 'Nuevo', guardarMovimiento,
+    tipos,
+    h('div', { class: 'campo-importe' }, importe, h('span', { 'aria-hidden': 'true' }, '€')),
+    error,
+    categorias,
+    h('label', { class: 'campo' }, 'Comercio', comercio),
+    sugerencias,
+    h('div', { class: 'campo' }, 'Fecha',
+      h('div', { class: 'fecha' }, fechaTexto, fecha)),
+    h('div', { class: 'sugerencias' },
+      h('button', { type: 'button', onclick: () => ponerFecha(L.isoLocal()) }, 'Hoy'),
+      h('button', { type: 'button', onclick: () => { const d = new Date(); d.setDate(d.getDate() - 1); ponerFecha(L.isoLocal(d)); } }, 'Ayer')),
+    original && h('button', { type: 'button', class: 'peligro', onclick: borrar }, 'Borrar movimiento'));
+
+  pintarTipos(); pintarCategorias(); pintarSugerencias(); ponerFecha(m.fecha);
+  if (!original) importe.focus();
+}
+
+// ---------- Vistas ----------
+
+function fila(m) {
+  const c = categoria(m.categoriaId);
+  return h('li', {},
+    h('button', { type: 'button', class: 'fila', onclick: () => editarMovimiento(m.id) },
+      h('span', { class: 'icono', color: c.color, 'aria-hidden': 'true' }, c.icono),
+      h('span', { class: 'texto' },
+        h('strong', {}, m.comercio || c.nombre),
+        h('small', {}, m.comercio ? `${c.nombre} · ${L.fechaEs(m.fecha)}` : L.fechaEs(m.fecha))),
+      h('span', { class: `cifra ${m.tipo}` }, `${m.tipo === 'ingreso' ? '+' : '−'}${L.euros(m.importe)}`)));
+}
+
+const lista = (movimientos) => h('ul', { class: 'tarjeta lista' }, movimientos.map(fila));
+
+function totales(r) {
+  return h('div', { class: 'totales' },
+    h('div', { class: 'tarjeta' }, h('small', {}, 'Ingresos'), h('strong', { class: 'ingreso' }, L.euros(r.ingresos))),
+    h('div', { class: 'tarjeta' }, h('small', {}, 'Gastos'), h('strong', { class: 'gasto' }, L.euros(r.gastos))));
+}
+
+function copiaPendiente() {
+  if (!estado.movimientos.length) return false;
+  if (!estado.ultimaCopia) return estado.movimientos.length >= 10;
+  return Date.now() - Date.parse(estado.ultimaCopia) > 14 * 86_400_000;
+}
+
+function vistaInicio() {
+  const d = L.disponible(estado);
+  const recientes = L.ordenados(estado.movimientos).slice(0, 5);
+  return [
+    h('section', { class: 'saldo' },
+      h('small', {}, 'Dinero disponible'),
+      h('p', { class: d.actual < 0 ? 'negativo' : '' }, L.euros(d.actual)),
+      d.futuro !== 0 && h('small', {}, `Con fecha futura: ${L.euros(d.futuro)}`),
+      h('button', { type: 'button', onclick: ajustarSaldo }, 'Ajustar saldo')),
+    copiaPendiente() && h('button', { type: 'button', class: 'recordatorio', onclick: () => ir('ajustes') },
+      '💾 Haz una copia de seguridad'),
+    h('h2', {}, L.nombreMes(L.isoLocal().slice(0, 7))),
+    totales(L.resumenMes(estado, L.isoLocal().slice(0, 7))),
+    h('h2', {}, 'Últimos movimientos'),
+    recientes.length ? lista(recientes)
+      : h('p', { class: 'vacio' }, 'Todavía no hay nada. Toca + para añadir tu primer gasto.'),
+  ];
+}
+
+function vistaMovimientos() {
+  const resultados = h('div', {});
+  function filtrar() {
+    const q = busqueda.trim().toLocaleLowerCase('es');
+    const encontrados = L.ordenados(estado.movimientos).filter((m) =>
+      !q || `${m.comercio} ${categoria(m.categoriaId).nombre}`.toLocaleLowerCase('es').includes(q));
+    const porMes = Map.groupBy
+      ? Map.groupBy(encontrados, (m) => m.fecha.slice(0, 7))
+      : encontrados.reduce((g, m) => g.set(m.fecha.slice(0, 7), [...(g.get(m.fecha.slice(0, 7)) ?? []), m]), new Map());
+    resultados.replaceChildren(...(encontrados.length
+      ? [...porMes].flatMap(([clave, ms]) => [h('h2', {}, L.nombreMes(clave)), lista(ms)])
+      : [h('p', { class: 'vacio' }, q ? 'No hay resultados.' : 'Todavía no hay movimientos.')]));
+  }
+  filtrar();
+  return [
+    h('h1', {}, 'Movimientos'),
+    h('input', {
+      type: 'search', class: 'buscar', placeholder: 'Buscar comercio o categoría', 'aria-label': 'Buscar',
+      value: busqueda, oninput: (e) => { busqueda = e.target.value; filtrar(); },
+    }),
+    resultados,
+  ];
+}
+
+function grafica(r) {
+  const figura = svg('svg', { viewBox: '0 0 42 42', class: 'rosco', role: 'img', 'aria-label': 'Gastos por categoría' });
+  let inicio = 25; // Empieza arriba.
+  for (const c of r.categorias) {
+    const trozo = c.parte * 100;
+    const hueco = r.categorias.length > 1 ? Math.min(0.6, trozo / 2) : 0;
+    figura.append(svg('circle', {
+      cx: 21, cy: 21, r: 15.9155, fill: 'none', stroke: categoria(c.id).color, 'stroke-width': 6,
+      'stroke-dasharray': `${trozo - hueco} ${100 - trozo + hueco}`, 'stroke-dashoffset': inicio,
+    }));
+    inicio -= trozo;
+  }
+  return h('div', { class: 'grafica' }, figura,
+    h('div', { class: 'centro' }, h('small', {}, 'Gastado'), h('strong', {}, L.euros(r.gastos))));
+}
+
+function vistaMes() {
+  const r = L.resumenMes(estado, mes);
+  const porcentaje = new Intl.NumberFormat('es-ES', { style: 'percent', maximumFractionDigits: 0 });
+  return [
+    h('div', { class: 'selector-mes' },
+      h('button', { type: 'button', 'aria-label': 'Mes anterior', onclick: () => { mes = L.moverMes(mes, -1); pintar(); } }, '‹'),
+      h('h1', {}, L.nombreMes(mes)),
+      h('button', { type: 'button', 'aria-label': 'Mes siguiente', onclick: () => { mes = L.moverMes(mes, 1); pintar(); } }, '›')),
+    totales(r),
+    h('p', { class: 'balance' }, `Balance del mes: ${L.euros(r.balance)}`),
+    r.gastos ? grafica(r) : h('p', { class: 'vacio' }, 'No hay gastos este mes.'),
+    r.gastos ? h('ul', { class: 'tarjeta lista' }, r.categorias.map((x) => {
+      const c = categoria(x.id);
+      const barra = h('i', { color: c.color });
+      barra.style.setProperty('width', `${x.parte * 100}%`);
+      return h('li', { class: 'fila' },
+        h('span', { class: 'icono', color: c.color, 'aria-hidden': 'true' }, c.icono),
+        h('span', { class: 'texto' },
+          h('strong', {}, c.nombre),
+          h('span', { class: 'barra' }, barra),
+          h('small', {}, porcentaje.format(x.parte))),
+        h('span', { class: 'cifra' }, L.euros(x.total)));
+    })) : null,
+  ];
+}
+
+function vistaAjustes() {
+  const archivo = h('input', { type: 'file', accept: '.json,application/json', class: 'oculto', onchange: (e) => importar(e.target) });
+  const grupo = (tipo, titulo) => [
+    h('h2', {}, titulo),
+    h('ul', { class: 'tarjeta lista' },
+      deTipo(tipo).map((c) => h('li', {},
+        h('button', { type: 'button', class: 'fila', onclick: () => editarCategoria(c.id) },
+          h('span', { class: 'icono', color: c.color, 'aria-hidden': 'true' }, c.icono),
+          h('span', { class: 'texto' }, h('strong', {}, c.nombre)),
+          h('span', { 'aria-hidden': 'true' }, '›')))),
+      h('li', {}, h('button', { type: 'button', class: 'fila enlace', onclick: () => editarCategoria(null, tipo) }, '+ Añadir categoría'))),
+  ];
+  return [
+    h('h1', {}, 'Ajustes'),
+    h('h2', {}, 'Copia de seguridad'),
+    h('div', { class: 'tarjeta bloque' },
+      h('p', {}, estado.ultimaCopia
+        ? `Última copia: ${L.fechaEs(L.isoLocal(new Date(estado.ultimaCopia)))}`
+        : 'Todavía no has hecho ninguna copia.'),
+      h('button', { type: 'button', class: 'principal', onclick: exportar }, 'Exportar copia'),
+      h('button', { type: 'button', class: 'secundario', onclick: () => archivo.click() }, 'Importar copia'),
+      archivo,
+      h('small', {}, 'El archivo contiene todos tus movimientos sin cifrar. Si lo guardas en iCloud Drive, saldrá del iPhone.')),
+    ...grupo('gasto', 'Categorías de gasto'),
+    ...grupo('ingreso', 'Categorías de ingreso'),
+    h('p', { class: 'vacio' }, 'Tus datos se guardan solo en este dispositivo.'),
+  ];
+}
+
+const VISTAS = { inicio: vistaInicio, movimientos: vistaMovimientos, mes: vistaMes, ajustes: vistaAjustes };
+
+function pintar() {
+  vista.replaceChildren(...VISTAS[actual]().filter(Boolean));
+  for (const b of document.querySelectorAll('#barra [data-vista]')) {
+    b.setAttribute('aria-current', b.dataset.vista === actual ? 'page' : 'false');
+  }
+}
+
+function ir(nombre) {
+  actual = nombre;
+  pintar();
+  window.scrollTo(0, 0);
+}
+
+// ---------- Saldo, categorías y copias ----------
+
+function ajustarSaldo() {
+  const d = L.disponible(estado);
+  const campo = h('input', {
+    class: 'importe', inputmode: 'decimal', autocomplete: 'off', 'aria-label': 'Dinero que tienes hoy',
+    value: L.importeEditable(d.actual),
+  });
+  // El teclado decimal del iPhone no tiene el signo menos.
+  const signo = h('input', { type: 'checkbox', checked: d.actual < 0 });
+  campo.value = campo.value.replace('-', '');
+  const error = h('p', { class: 'error', role: 'alert' });
+  abrirHoja('Ajustar saldo', async () => {
+    const valor = L.leerImporte(campo.value);
+    if (valor === null) { error.textContent = 'Escribe un importe, por ejemplo 850,00.'; return false; }
+    const deseado = signo.checked ? -valor : valor;
+    return cambiar((e) => { e.saldoInicial = deseado - (d.actual - estado.saldoInicial); });
+  },
+  h('p', {}, '¿Cuánto dinero tienes hoy? A partir de ahí, la app suma ingresos y resta gastos.'),
+  h('div', { class: 'campo-importe' }, campo, h('span', { 'aria-hidden': 'true' }, '€')),
+  h('label', { class: 'casilla' }, signo, 'Estoy en números rojos'),
+  error);
+  campo.focus();
+  campo.select();
+}
+
+function editarCategoria(id, tipoNuevo) {
+  const original = categoria(id);
+  const c = original ? { ...original } : { id: L.nuevoId(), nombre: '', tipo: tipoNuevo, icono: '🏷️', color: L.PALETA[4] };
+  const nombre = h('input', { type: 'text', maxlength: '30', value: c.nombre, autocomplete: 'off' });
+  const icono = h('input', { type: 'text', maxlength: '8', value: c.icono, autocomplete: 'off' });
+  const colores = h('div', { class: 'colores' });
+  const pintarColores = () => colores.replaceChildren(...L.PALETA.map((color, i) =>
+    h('button', {
+      type: 'button', color, 'aria-label': `Color ${i + 1}`, 'aria-pressed': String(c.color === color),
+      onclick: () => { c.color = color; pintarColores(); },
+    })));
+  pintarColores();
+  const error = h('p', { class: 'error', role: 'alert' });
+
+  const usos = estado.movimientos.filter((m) => m.categoriaId === c.id).length;
+  const otras = deTipo(c.tipo).filter((x) => x.id !== c.id);
+  const destino = h('select', {}, otras.map((x) => h('option', { value: x.id }, `${x.icono} ${x.nombre}`)));
+
+  async function borrar() {
+    const aviso = usos
+      ? `¿Borrar "${original.nombre}"? ${usos === 1 ? 'Se moverá' : 'Se moverán'} ${nMovimientos(usos)} a "${otras.find((x) => x.id === destino.value).nombre}".`
+      : `¿Borrar "${original.nombre}"?`;
+    if (!confirm(aviso)) return;
+    const nuevoDestino = destino.value;
+    const bien = await cambiar((e) => {
+      for (const m of e.movimientos) if (m.categoriaId === c.id) m.categoriaId = nuevoDestino;
+      e.categorias = e.categorias.filter((x) => x.id !== c.id);
+    });
+    if (bien) hoja.close();
+  }
+
+  abrirHoja(original ? 'Editar categoría' : 'Nueva categoría', async () => {
+    const limpio = nombre.value.trim();
+    if (!limpio) { error.textContent = 'Ponle un nombre.'; return false; }
+    const nueva = { ...c, nombre: limpio, icono: icono.value.trim() || '🏷️' };
+    return cambiar((e) => {
+      const i = e.categorias.findIndex((x) => x.id === nueva.id);
+      if (i >= 0) e.categorias[i] = nueva;
+      else e.categorias.push(nueva);
+    });
+  },
+  h('label', { class: 'campo' }, 'Nombre', nombre),
+  h('label', { class: 'campo' }, 'Icono (un emoji)', icono),
+  h('div', { class: 'campo' }, 'Color', colores),
+  error,
+  original && otras.length > 0 && usos > 0 && h('label', { class: 'campo' }, `Al borrar, mover ${nMovimientos(usos)} a`, destino),
+  original && otras.length > 0 && h('button', { type: 'button', class: 'peligro', onclick: borrar }, 'Borrar categoría'));
+  if (!original) nombre.focus();
+}
+
+async function exportar() {
+  const nombre = `gastos-copia-${L.isoLocal()}.json`;
+  const fichero = new File([L.crearCopia({ ...estado, ultimaCopia: new Date().toISOString() })], nombre, { type: 'application/json' });
+  // En el iPhone, la hoja de compartir permite "Guardar en Archivos"; una descarga normal falla.
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [fichero] })) {
+    try {
+      await navigator.share({ files: [fichero] });
+    } catch (e) {
+      if (e.name !== 'AbortError') alert('No se ha podido exportar la copia.');
+      return;
+    }
+  } else {
+    const url = URL.createObjectURL(fichero);
+    h('a', { href: url, download: nombre }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+  if (await cambiar((e) => { e.ultimaCopia = new Date().toISOString(); })) avisar('Copia creada');
+}
+
+async function importar(entrada) {
+  const fichero = entrada.files[0];
+  entrada.value = '';
+  if (!fichero) return;
+  let datos;
+  try {
+    datos = L.leerCopia(await fichero.text());
+  } catch (e) {
+    alert(e.message);
+    return;
+  }
+  if (!confirm(`La copia tiene ${nMovimientos(datos.movimientos.length)} y sustituirá todo lo que hay ahora (${nMovimientos(estado.movimientos.length)}). ¿Continuar?`)) return;
+  const bien = await cambiar((e) => {
+    for (const k of Object.keys(e)) delete e[k];
+    Object.assign(e, datos);
+  });
+  if (bien) avisar('Copia importada');
+}
+
+// ---------- Arranque ----------
+
+for (const b of document.querySelectorAll('#barra [data-vista]')) {
+  b.addEventListener('click', () => ir(b.dataset.vista));
+}
+$('#anadir').addEventListener('click', () => editarMovimiento());
+// Al volver a la app otro día, "hoy" y el saldo se actualizan.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && estado && !hoja.open) pintar();
+});
+
+try {
+  estado = (await cargar()) ?? L.estadoInicial();
+  pintar();
+} catch {
+  // Sin lectura fiable no se deja escribir, para no pisar datos existentes.
+  $('#barra').hidden = true;
+  vista.replaceChildren(h('p', { class: 'vacio' }, 'No se han podido leer tus datos. Cierra la app y vuelve a abrirla.'));
+}
+
+navigator.storage?.persist?.().catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

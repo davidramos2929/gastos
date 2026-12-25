@@ -1,0 +1,189 @@
+// Lógica pura: sin pantalla ni almacenamiento, para poder probarla con Node.
+
+export const VERSION_DATOS = 1;
+
+export const PALETA = [
+  '#e4572e', '#f3a712', '#3b9c5a', '#1b998b', '#2e86de',
+  '#5f6caf', '#9b5de5', '#d6517d', '#8d6e63', '#7a8793',
+];
+
+const CATEGORIAS_INICIALES = [
+  ['super', 'Supermercado', 'gasto', '🛒', 2],
+  ['resta', 'Restaurantes', 'gasto', '🍽️', 0],
+  ['trans', 'Transporte', 'gasto', '🚌', 4],
+  ['casa', 'Casa y facturas', 'gasto', '🏠', 5],
+  ['compras', 'Compras', 'gasto', '🛍️', 6],
+  ['ocio', 'Ocio', 'gasto', '🎬', 7],
+  ['salud', 'Salud', 'gasto', '💊', 3],
+  ['otrosg', 'Otros gastos', 'gasto', '📦', 9],
+  ['nomina', 'Nómina', 'ingreso', '💼', 2],
+  ['otrosi', 'Otros ingresos', 'ingreso', '💶', 3],
+];
+
+export function estadoInicial() {
+  return {
+    version: VERSION_DATOS,
+    saldoInicial: 0,
+    categorias: CATEGORIAS_INICIALES.map(([id, nombre, tipo, icono, c]) =>
+      ({ id, nombre, tipo, icono, color: PALETA[c] })),
+    movimientos: [],
+    ultimaCopia: null,
+  };
+}
+
+export function nuevoId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+/** "1.234,56" -> 123456 (céntimos). Devuelve null si no es un importe válido. */
+export function leerImporte(texto, { permitirNegativo = false } = {}) {
+  let s = String(texto ?? '').replace(/[\s€]/g, '');
+  let signo = 1;
+  if (s.startsWith('-') || s.startsWith('−')) {
+    if (!permitirNegativo) return null;
+    signo = -1;
+    s = s.slice(1);
+  }
+  if (s.includes(',')) {
+    // Con coma decimal, los puntos solo pueden separar miles.
+    if (!/^(\d+|\d{1,3}(\.\d{3})+)?,\d{0,2}$/.test(s)) return null;
+    s = s.replace(/\./g, '').replace(',', '.');
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(s)) {
+    s = s.replace(/\./g, '');
+  } else if (!/^\d+(\.\d{1,2})?$/.test(s)) {
+    return null;
+  }
+  if (!/\d/.test(s)) return null;
+  const centimos = Math.round(Number(s) * 100);
+  if (!Number.isSafeInteger(centimos) || centimos > 100_000_000_00) return null;
+  return signo * centimos;
+}
+
+const formatoEuros = new Intl.NumberFormat('es-ES', {
+  style: 'currency', currency: 'EUR', useGrouping: 'always',
+});
+
+export const euros = (centimos) => formatoEuros.format(centimos / 100);
+
+/** Para rellenar el campo al editar: 123456 -> "1234,56". */
+export const importeEditable = (centimos) =>
+  (centimos / 100).toFixed(2).replace('.', ',');
+
+const dos = (n) => String(n).padStart(2, '0');
+
+/** Fecha local en formato interno AAAA-MM-DD. */
+export const isoLocal = (d = new Date()) =>
+  `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`;
+
+export function fechaEs(iso) {
+  const [a, m, d] = iso.split('-');
+  return `${d}/${m}/${a}`;
+}
+
+export function fechaValida(iso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const [a, m, d] = iso.split('-').map(Number);
+  const f = new Date(a, m - 1, d);
+  return f.getFullYear() === a && f.getMonth() === m - 1 && f.getDate() === d;
+}
+
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
+  'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+export function nombreMes(mes) {
+  const [a, m] = mes.split('-').map(Number);
+  return `${MESES[m - 1]} ${a}`;
+}
+
+export function moverMes(mes, delta) {
+  const [a, m] = mes.split('-').map(Number);
+  return isoLocal(new Date(a, m - 1 + delta, 1)).slice(0, 7);
+}
+
+const conSigno = (m) => (m.tipo === 'ingreso' ? m.importe : -m.importe);
+
+/** Saldo inicial + ingresos − gastos hasta hoy. Lo futuro se informa aparte. */
+export function disponible(estado, hoy = isoLocal()) {
+  let actual = estado.saldoInicial;
+  let futuro = 0;
+  for (const m of estado.movimientos) {
+    if (m.fecha <= hoy) actual += conSigno(m);
+    else futuro += conSigno(m);
+  }
+  return { actual, futuro };
+}
+
+export function resumenMes(estado, mes) {
+  let ingresos = 0;
+  let gastos = 0;
+  const porCategoria = new Map();
+  for (const m of estado.movimientos) {
+    if (!m.fecha.startsWith(mes)) continue;
+    if (m.tipo === 'ingreso') {
+      ingresos += m.importe;
+    } else {
+      gastos += m.importe;
+      porCategoria.set(m.categoriaId, (porCategoria.get(m.categoriaId) ?? 0) + m.importe);
+    }
+  }
+  const categorias = [...porCategoria]
+    .map(([id, total]) => ({ id, total, parte: total / gastos }))
+    .sort((x, y) => y.total - x.total);
+  return { ingresos, gastos, balance: ingresos - gastos, categorias };
+}
+
+/** Más recientes primero. */
+export const ordenados = (movimientos) =>
+  [...movimientos].sort((x, y) =>
+    y.fecha.localeCompare(x.fecha) || (y.creado ?? 0) - (x.creado ?? 0));
+
+/** Comercios ya usados, del más reciente al más antiguo, con su última categoría. */
+export function comerciosRecientes(estado, tipo, filtro = '', maximo = 6) {
+  const q = filtro.trim().toLocaleLowerCase('es');
+  const vistos = new Map();
+  for (const m of ordenados(estado.movimientos)) {
+    if (m.tipo !== tipo || !m.comercio) continue;
+    const clave = m.comercio.toLocaleLowerCase('es');
+    if (clave === q || !clave.includes(q) || vistos.has(clave)) continue;
+    vistos.set(clave, { comercio: m.comercio, categoriaId: m.categoriaId });
+    if (vistos.size === maximo) break;
+  }
+  return [...vistos.values()];
+}
+
+export const crearCopia = (estado) =>
+  JSON.stringify({ app: 'gastos', exportado: new Date().toISOString(), datos: estado }, null, 2);
+
+/** Valida una copia entera antes de tocar nada. Lanza Error con un mensaje claro. */
+export function leerCopia(texto) {
+  const mal = (motivo) => { throw new Error(motivo); };
+  let json;
+  try { json = JSON.parse(texto); } catch { mal('El archivo no es una copia de seguridad.'); }
+  if (json?.app !== 'gastos' || !json.datos) mal('El archivo no es una copia de esta app.');
+  const d = json.datos;
+  if (d.version !== VERSION_DATOS) mal('La copia es de una versión que no reconozco.');
+  if (!Number.isSafeInteger(d.saldoInicial) || !Array.isArray(d.categorias) || !Array.isArray(d.movimientos)) {
+    mal('La copia está incompleta.');
+  }
+  const ids = new Map();
+  for (const c of d.categorias) {
+    if (typeof c?.id !== 'string' || typeof c.nombre !== 'string' || !['gasto', 'ingreso'].includes(c.tipo)
+      || typeof c.icono !== 'string' || !/^#[0-9a-f]{6}$/i.test(c.color) || ids.has(c.id)) {
+      mal('La copia tiene una categoría dañada.');
+    }
+    ids.set(c.id, c.tipo);
+  }
+  for (const tipo of ['gasto', 'ingreso']) {
+    if (![...ids.values()].includes(tipo)) mal('A la copia le faltan categorías.');
+  }
+  const vistos = new Set();
+  for (const m of d.movimientos) {
+    if (typeof m?.id !== 'string' || vistos.has(m.id) || !['gasto', 'ingreso'].includes(m.tipo)
+      || !Number.isSafeInteger(m.importe) || m.importe <= 0 || typeof m.comercio !== 'string'
+      || typeof m.fecha !== 'string' || !fechaValida(m.fecha) || ids.get(m.categoriaId) !== m.tipo) {
+      mal('La copia tiene un movimiento dañado.');
+    }
+    vistos.add(m.id);
+  }
+  return d;
+}
