@@ -34,6 +34,8 @@ export function estadoInicial() {
     principal: null, // cuenta donde se cobra la nómina
     traspasos: [], // dinero que pasa de una cuenta a otra
     ahorros: {}, // mes desde el que vale -> ahorro fijado cada mes
+    limites: {}, // categoría -> { mes desde el que vale: límite mensual }
+    pasos: [], // dinero pasado de una categoría a otra, solo para un mes
   };
 }
 
@@ -155,6 +157,75 @@ export function presupuesto(estado, mes, hoy = isoLocal()) {
   const ahorro = Math.max(ahorroFijado(estado, mes), comoAhorro);
   const fijos = fijosApuntados + fijosPendientes;
   return { ingresos, ahorro, traspasos, fijos, fijosPendientes, resto, disponible: ingresos - ahorro - traspasos - fijos - resto };
+}
+
+export function limiteBase(estado, categoriaId, mes) {
+  const meses = estado.limites?.[categoriaId] ?? {};
+  const desde = Object.keys(meses).filter((k) => k <= mes).sort().at(-1);
+  return desde ? meses[desde] : 0;
+}
+
+/**
+ * Límites del mes y dinero sin asignar. Los gastos fijos no gastan límite.
+ * Sin asignar = disponible menos lo que aún queda por gastar de los límites,
+ * así que pasarse de un límite también se resta.
+ */
+export function limitesDelMes(estado, mes, hoy = isoLocal()) {
+  const filas = estado.categorias
+    .filter((c) => c.tipo === 'gasto' && limiteBase(estado, c.id, mes) > 0)
+    .map((c) => ({ id: c.id, limite: limiteBase(estado, c.id, mes), cambio: 0, gastado: 0 }));
+  const porId = new Map(filas.map((f) => [f.id, f]));
+  for (const p of estado.pasos ?? []) {
+    const origen = porId.get(p.origen);
+    const destino = porId.get(p.destino);
+    if (p.mes !== mes || !origen || !destino) continue;
+    origen.cambio -= p.importe;
+    destino.cambio += p.importe;
+  }
+  for (const m of estado.movimientos) {
+    const fila = porId.get(m.categoriaId);
+    if (fila && m.tipo === 'gasto' && !m.id.startsWith('fijo-') && mesDe(estado, m) === mes) fila.gastado += m.importe;
+  }
+  for (const f of filas) {
+    f.limite += f.cambio;
+    f.queda = f.limite - f.gastado;
+  }
+  const reservado = filas.reduce((suma, f) => suma + Math.max(0, f.queda), 0);
+  return { filas, sinAsignar: presupuesto(estado, mes, hoy).disponible - reservado };
+}
+
+/** Ningún límite puede quedar por debajo de lo que ya se pasó a otra categoría. */
+const hayLimiteNegativo = (estado) => [...new Set((estado.pasos ?? []).map((p) => p.mes))]
+  .some((mes) => limitesDelMes(estado, mes).filas.some((f) => f.limite < 0));
+
+/** Vale desde ese mes en adelante; con 0 se quita. Devuelve false si no se puede. */
+export function ponerLimite(estado, categoriaId, mes, importe) {
+  const antes = Object.entries(estado.limites?.[categoriaId] ?? {}).filter(([k]) => k < mes);
+  const prueba = { ...estado, limites: { ...estado.limites, [categoriaId]: { ...Object.fromEntries(antes), [mes]: importe } } };
+  if (!importe) {
+    prueba.pasos = (estado.pasos ?? []).filter((p) => p.mes < mes || (p.origen !== categoriaId && p.destino !== categoriaId));
+  }
+  if (hayLimiteNegativo(prueba)) return false;
+  estado.limites = prueba.limites;
+  estado.pasos = prueba.pasos ?? [];
+  return true;
+}
+
+/** Solo se puede pasar lo que todavía queda en la categoría de origen. */
+export function pasarDinero(estado, paso) {
+  const { filas } = limitesDelMes(estado, paso.mes);
+  const origen = filas.find((f) => f.id === paso.origen);
+  const destino = filas.find((f) => f.id === paso.destino);
+  if (!origen || !destino || origen === destino || !(paso.importe > 0) || paso.importe > origen.queda) return false;
+  estado.pasos = [...(estado.pasos ?? []), paso];
+  return true;
+}
+
+export function deshacerPaso(estado, id) {
+  const pasos = (estado.pasos ?? []).filter((p) => p.id !== id);
+  if (hayLimiteNegativo({ ...estado, pasos })) return false;
+  estado.pasos = pasos;
+  return true;
 }
 
 /** Mueve el dinero entre las cuentas. Con signo -1 deshace un traspaso. */
@@ -302,7 +373,26 @@ export function leerCopia(texto) {
     }
     idsTraspasos.add(t.id);
   }
-  return { ...d, importados: imp, fijos, cuentas, principal, ahorros, traspasos };
+  // Ni las anteriores a los límites por categoría.
+  const limites = d.limites ?? {};
+  const pasos = d.pasos ?? [];
+  const esMes = (k) => /^\d{4}-(0[1-9]|1[0-2])$/.test(k);
+  const esObjeto = (o) => o !== null && typeof o === 'object' && !Array.isArray(o);
+  if (!esObjeto(limites) || !Object.values(limites).every((meses) => esObjeto(meses)
+    && Object.entries(meses).every(([k, v]) => esMes(k) && Number.isSafeInteger(v) && v >= 0))) {
+    mal('La copia tiene dañados los límites.');
+  }
+  const idsPasos = new Set();
+  if (!Array.isArray(pasos)) mal('La copia tiene dañados los cambios entre categorías.');
+  for (const p of pasos) {
+    if (typeof p?.id !== 'string' || idsPasos.has(p.id) || typeof p.mes !== 'string' || !esMes(p.mes)
+      || !Number.isSafeInteger(p.importe) || p.importe <= 0 || typeof p.origen !== 'string'
+      || typeof p.destino !== 'string' || p.origen === p.destino) {
+      mal('La copia tiene un cambio entre categorías dañado.');
+    }
+    idsPasos.add(p.id);
+  }
+  return { ...d, importados: imp, fijos, cuentas, principal, ahorros, traspasos, limites, pasos };
 }
 
 export const totalCuentas = (cuentas = []) => cuentas.reduce((suma, c) => suma + c.importe, 0);

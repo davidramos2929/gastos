@@ -62,6 +62,19 @@ const nMovimientos = (n) => `${n} ${n === 1 ? 'movimiento' : 'movimientos'}`;
 const categoria = (id) => estado.categorias.find((c) => c.id === id);
 const deTipo = (tipo) => estado.categorias.filter((c) => c.tipo === tipo);
 
+// En el iPhone, si un campo sigue activo cuando desaparece, la barra del teclado
+// (flechas y ✓) se queda en pantalla tapando el menú: hay que soltarlo antes.
+function soltarTeclado() {
+  const campo = document.activeElement;
+  if (campo?.matches('input, select, textarea')) campo.blur();
+}
+
+function cerrarHoja() {
+  soltarTeclado();
+  hoja.close();
+  soltarTeclado(); // Al cerrarse, el diálogo puede devolver el foco a un campo.
+}
+
 function abrirHoja(titulo, alGuardar, ...contenido) {
   let ocupado = false;
   const formulario = h('form', {
@@ -70,18 +83,20 @@ function abrirHoja(titulo, alGuardar, ...contenido) {
       e.preventDefault();
       if (ocupado || !alGuardar) return;
       ocupado = true; // Evita duplicados si se toca "Guardar" dos veces.
+      soltarTeclado(); // Si falta algo, cada formulario vuelve a enfocar su campo.
       try {
-        if (await alGuardar() !== false) hoja.close();
+        if (await alGuardar() !== false) cerrarHoja();
       } finally {
         ocupado = false;
       }
     },
   },
   h('header', {},
-    h('button', { type: 'button', class: 'enlace', onclick: () => hoja.close() }, alGuardar ? 'Cancelar' : 'Cerrar'),
+    h('button', { type: 'button', class: 'enlace', onclick: () => cerrarHoja() }, alGuardar ? 'Cancelar' : 'Cerrar'),
     h('h2', { id: 'hoja-titulo' }, titulo),
     alGuardar ? h('button', { type: 'submit', class: 'enlace fuerte' }, 'Guardar') : h('span')),
   h('div', { class: 'cuerpo' }, ...contenido));
+  soltarTeclado();
   hoja.replaceChildren(formulario);
   if (!hoja.open) hoja.showModal();
 }
@@ -176,7 +191,7 @@ function editarMovimiento(id) {
   async function borrar() {
     if (!confirm(`¿Borrar este movimiento de ${L.euros(original.importe)}?`)) return;
     if (await cambiar((e) => { e.movimientos = e.movimientos.filter((x) => x.id !== id); })) {
-      hoja.close();
+      cerrarHoja();
       avisar('Movimiento borrado');
     }
   }
@@ -332,6 +347,7 @@ function vistaMes() {
       h('button', { type: 'button', 'aria-label': 'Mes siguiente', onclick: () => { mes = L.moverMes(mes, 1); pintar(); } }, '›')),
     desglose(L.presupuesto(estado, mes)),
     h('button', { type: 'button', class: 'secundario', onclick: exportarPdf }, 'Exportar PDF'),
+    ...seccionLimites(),
     r.gastos ? grafica(r) : h('p', { class: 'vacio' }, 'No hay gastos este mes.'),
     r.gastos ? h('ul', { class: 'tarjeta lista' }, r.categorias.map((x) => {
       const c = categoria(x.id);
@@ -346,6 +362,134 @@ function vistaMes() {
         h('span', { class: 'cifra' }, L.euros(x.total)));
     })) : null,
   ];
+}
+
+// ---------- Límites por categoría ----------
+
+function seccionLimites() {
+  const { filas, sinAsignar } = L.limitesDelMes(estado, mes);
+  const editable = mes >= L.isoLocal().slice(0, 7); // Los meses pasados solo se consultan.
+  const libres = deTipo('gasto').filter((c) => !filas.some((f) => f.id === c.id));
+  const pasos = (estado.pasos ?? []).filter((p) => p.mes === mes
+    && filas.some((f) => f.id === p.origen) && filas.some((f) => f.id === p.destino));
+
+  const fila = (f) => {
+    const c = categoria(f.id);
+    const barra = h('i', { color: f.queda < 0 ? '#e5484d' : c.color });
+    barra.style.setProperty('width', `${f.limite > 0 ? Math.min(1, f.gastado / f.limite) * 100 : 100}%`);
+    const contenido = [
+      h('span', { class: 'icono', color: c.color, 'aria-hidden': 'true' }, c.icono),
+      h('span', { class: 'texto' },
+        h('strong', {}, c.nombre),
+        h('span', { class: 'barra' }, barra),
+        h('small', {}, `Llevas ${L.euros(f.gastado)} de ${L.euros(f.limite)}`),
+        f.cambio !== 0 && h('small', {}, `Este mes: ${f.cambio > 0 ? '+' : '−'}${L.euros(Math.abs(f.cambio))}`)),
+      h('span', { class: f.queda < 0 ? 'resto excedido' : 'resto' },
+        h('small', {}, f.queda < 0 ? 'Te pasas' : 'Quedan'),
+        h('span', { class: 'cifra' }, L.euros(Math.abs(f.queda)))),
+    ];
+    return h('li', {}, editable
+      ? h('button', { type: 'button', class: 'fila', onclick: () => editarLimite(f.id) }, ...contenido)
+      : h('div', { class: 'fila' }, ...contenido));
+  };
+  const accion = (texto, alTocar) => h('li', {}, h('button', { type: 'button', class: 'fila enlace', onclick: alTocar }, texto));
+
+  return [
+    h('h2', {}, 'Límites por categoría'),
+    h('ul', { class: 'tarjeta lista' },
+      h('li', { class: 'fila sin-asignar' },
+        h('span', { class: 'texto' }, h('strong', {}, 'Sin asignar'), h('small', {}, 'Disponible que no está en ningún límite')),
+        h('span', { class: sinAsignar < 0 ? 'cifra excedido' : 'cifra' }, L.euros(sinAsignar))),
+      filas.map(fila),
+      editable && libres.length > 0 && accion('+ Poner límite', () => editarLimite(null)),
+      editable && filas.length > 1 && accion('⇄ Pasar dinero entre categorías', () => pasarEntreCategorias())),
+    pasos.length > 0 && h('h2', {}, 'Cambios de este mes'),
+    pasos.length > 0 && h('ul', { class: 'tarjeta lista' }, pasos.map((p) => {
+      const contenido = [
+        h('span', { class: 'texto' }, h('strong', {}, `${categoria(p.origen).nombre} → ${categoria(p.destino).nombre}`),
+          editable && h('small', {}, 'Toca para deshacer')),
+        h('span', { class: 'cifra' }, L.euros(p.importe)),
+      ];
+      return h('li', {}, editable
+        ? h('button', { type: 'button', class: 'fila', onclick: () => deshacer(p) }, ...contenido)
+        : h('div', { class: 'fila' }, ...contenido));
+    })),
+  ];
+}
+
+const campoImporte = (etiqueta, valor) => h('input', {
+  class: 'importe', inputmode: 'decimal', autocomplete: 'off', placeholder: '0,00', 'aria-label': etiqueta,
+  value: valor ? L.importeEditable(valor) : '',
+});
+const conEuro = (campo) => h('div', { class: 'campo-importe' }, campo, h('span', { 'aria-hidden': 'true' }, '€'));
+
+function editarLimite(id) {
+  const elMes = mes;
+  const actualLimite = id ? L.limiteBase(estado, id, elMes) : 0;
+  const libres = deTipo('gasto').filter((c) => !L.limiteBase(estado, c.id, elMes));
+  const cual = h('select', {}, libres.map((c) => h('option', { value: c.id }, `${c.icono} ${c.nombre}`)));
+  const campo = campoImporte('Límite cada mes', actualLimite);
+  const error = h('p', { class: 'error', role: 'alert' });
+  const noBaja = 'Este mes ya has pasado dinero desde esta categoría. Deshaz antes ese cambio.';
+
+  const guardar = async (categoriaId, importe) => {
+    let posible = true;
+    const bien = await cambiar((e) => { posible = L.ponerLimite(e, categoriaId, elMes, importe); });
+    if (!posible) error.textContent = noBaja;
+    return bien && posible;
+  };
+
+  abrirHoja(id ? `Límite de ${categoria(id).nombre}` : 'Poner límite', async () => {
+    const importe = L.leerImporte(campo.value);
+    if (!importe) { error.textContent = 'Escribe un importe mayor que cero, por ejemplo 100,00.'; campo.focus(); return false; }
+    return guardar(id ?? cual.value, importe);
+  },
+  !id && h('label', { class: 'campo' }, 'Categoría', cual),
+  h('p', {}, `Vale desde ${L.nombreMes(elMes)} y se repite cada mes. Los gastos fijos no cuentan.`),
+  conEuro(campo),
+  error,
+  id && h('button', {
+    type: 'button', class: 'peligro', onclick: async () => {
+      if (!confirm(`¿Quitar el límite de "${categoria(id).nombre}" desde ${L.nombreMes(elMes)}?`)) return;
+      if (await guardar(id, 0)) cerrarHoja();
+    },
+  }, 'Quitar límite'));
+  if (!id) campo.focus();
+}
+
+function pasarEntreCategorias() {
+  const elMes = mes;
+  const { filas } = L.limitesDelMes(estado, elMes);
+  const opciones = () => filas.map((f) => h('option', { value: f.id }, `${categoria(f.id).nombre} (quedan ${L.euros(Math.max(0, f.queda))})`));
+  const origen = h('select', {}, opciones());
+  const destino = h('select', {}, opciones());
+  destino.value = filas[1].id;
+  const campo = campoImporte('Importe a pasar');
+  const error = h('p', { class: 'error', role: 'alert' });
+  abrirHoja('Pasar dinero', async () => {
+    const importe = L.leerImporte(campo.value);
+    if (origen.value === destino.value) { error.textContent = 'Elige dos categorías distintas.'; return false; }
+    if (!importe) { error.textContent = 'Escribe un importe mayor que cero.'; campo.focus(); return false; }
+    let posible = true;
+    const bien = await cambiar((e) => {
+      posible = L.pasarDinero(e, { id: L.nuevoId(), mes: elMes, origen: origen.value, destino: destino.value, importe });
+    });
+    if (!posible) error.textContent = 'No puedes pasar más de lo que queda en la categoría de origen.';
+    return bien && posible;
+  },
+  h('label', { class: 'campo' }, 'De', origen),
+  h('label', { class: 'campo' }, 'A', destino),
+  conEuro(campo),
+  h('p', {}, `Solo vale para ${L.nombreMes(elMes)}.`),
+  error);
+  campo.focus();
+}
+
+async function deshacer(p) {
+  if (!confirm(`¿Deshacer el paso de ${L.euros(p.importe)}?`)) return;
+  let posible = true;
+  await cambiar((e) => { posible = L.deshacerPaso(e, p.id); });
+  if (!posible) alert('Ese dinero ya se ha pasado a otra categoría. Deshaz antes el último cambio.');
 }
 
 async function exportarPdf() {
@@ -408,6 +552,7 @@ function pintar() {
 }
 
 function ir(nombre) {
+  soltarTeclado(); // El buscador de Movimientos también abre el teclado.
   actual = nombre;
   pintar();
   window.scrollTo(0, 0);
@@ -497,7 +642,7 @@ function editarTraspaso(id) {
 
   async function borrar() {
     if (!confirm('¿Borrar este traspaso? El importe volverá a la cuenta de origen.')) return;
-    if (await cambiar(quitar)) hoja.close();
+    if (await cambiar(quitar)) cerrarHoja();
   }
 
   abrirHoja(original ? 'Editar traspaso' : 'Nuevo traspaso', async () => {
@@ -549,7 +694,7 @@ function editarCuenta(id) {
     if (await cambiar((e) => {
       e.cuentas = e.cuentas.filter((c) => c.id !== id);
       if (e.principal === id) e.principal = null;
-    })) hoja.close();
+    })) cerrarHoja();
   }
 
   abrirHoja(original ? 'Editar cuenta' : 'Nueva cuenta', async () => {
@@ -645,12 +790,12 @@ function editarFijo(id) {
       const primero = L.primerMes(f.dia);
       if (f.activo && f.siguiente < primero) f.siguiente = primero;
     });
-    if (bien) hoja.close();
+    if (bien) cerrarHoja();
   }
 
   async function borrar() {
     if (!confirm(`¿Borrar el gasto fijo "${original.nombre}"? Lo ya apuntado se queda.`)) return;
-    if (await cambiarFijos((e) => { e.fijos = e.fijos.filter((x) => x.id !== id); })) hoja.close();
+    if (await cambiarFijos((e) => { e.fijos = e.fijos.filter((x) => x.id !== id); })) cerrarHoja();
   }
 
   abrirHoja(original ? 'Editar gasto fijo' : 'Nuevo gasto fijo', async () => {
@@ -805,8 +950,10 @@ function editarCategoria(id, tipoNuevo) {
     const bien = await cambiar((e) => {
       for (const x of [...e.movimientos, ...(e.fijos ?? [])]) if (x.categoriaId === c.id) x.categoriaId = nuevoDestino;
       e.categorias = e.categorias.filter((x) => x.id !== c.id);
+      delete e.limites?.[c.id];
+      e.pasos = (e.pasos ?? []).filter((p) => p.origen !== c.id && p.destino !== c.id);
     });
-    if (bien) hoja.close();
+    if (bien) cerrarHoja();
   }
 
   abrirHoja(original ? 'Editar categoría' : 'Nueva categoría', async () => {

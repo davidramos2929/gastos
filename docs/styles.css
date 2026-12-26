@@ -76,6 +76,9 @@ small { color: var(--suave); font-size: 0.82rem; }
 .texto strong { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .texto small { display: block; }
 .cifra { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+.resto { text-align: right; }
+.resto small { display: block; }
+.excedido, .excedido small { color: var(--peligro); }
 .vacio { text-align: center; color: var(--suave); padding: 28px 16px; }
 .buscar { width: 100%; padding: 12px 16px; border-radius: 14px; border: 1px solid var(--linea); background: var(--tarjeta); }
 
