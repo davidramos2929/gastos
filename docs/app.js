@@ -1,5 +1,6 @@
 import * as L from './logic.js';
 import { cargar, guardar } from './db.js';
+import { crearPdfMes } from './pdf.js';
 
 const $ = (s) => document.querySelector(s);
 const vista = $('#vista');
@@ -295,6 +296,7 @@ function vistaMes() {
       h('button', { type: 'button', 'aria-label': 'Mes siguiente', onclick: () => { mes = L.moverMes(mes, 1); pintar(); } }, '›')),
     totales(r),
     h('p', { class: 'balance' }, `Balance del mes: ${L.euros(r.balance)}`),
+    h('button', { type: 'button', class: 'secundario', onclick: exportarPdf }, 'Exportar PDF'),
     r.gastos ? grafica(r) : h('p', { class: 'vacio' }, 'No hay gastos este mes.'),
     r.gastos ? h('ul', { class: 'tarjeta lista' }, r.categorias.map((x) => {
       const c = categoria(x.id);
@@ -309,6 +311,23 @@ function vistaMes() {
         h('span', { class: 'cifra' }, L.euros(x.total)));
     })) : null,
   ];
+}
+
+async function exportarPdf() {
+  const nombre = `gastos-${mes}.pdf`;
+  // Se genera al momento: el iPhone solo abre el menú de compartir justo tras el toque.
+  const fichero = new File([crearPdfMes(estado, mes)], nombre, { type: 'application/pdf' });
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [fichero] })) {
+    try {
+      await navigator.share({ files: [fichero] });
+    } catch (e) {
+      if (e.name !== 'AbortError') alert('No se ha podido exportar el PDF.');
+    }
+  } else {
+    const url = URL.createObjectURL(fichero);
+    h('a', { href: url, download: nombre }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
 }
 
 function vistaAjustes() {
@@ -395,8 +414,9 @@ function revisarPagos({ pendientes, ilegibles, yaRevisados }) {
     const destino = h('select', {}, deTipo(tipo).map((c) =>
       h('option', { value: c.id, selected: c.id === elegida }, `${c.icono} ${c.nombre}`)));
     const descartar = h('input', { type: 'checkbox' });
-    const caja = h('fieldset', { class: 'tarjeta pago' },
-      h('legend', {}, `${L.fechaEs(p.fecha)} · ${p.hora}${tipo === 'ingreso' ? ' · Devolución' : ''}`),
+    const titulo = `${L.fechaEs(p.fecha)} · ${p.hora}${tipo === 'ingreso' ? ' · Devolución' : ''}`;
+    const caja = h('div', { class: 'tarjeta pago', role: 'group', 'aria-label': titulo },
+      h('h3', {}, titulo),
       h('label', { class: 'campo' }, 'Comercio', comercio),
       h('label', { class: 'campo' }, 'Importe (€)', importe),
       !p.importe && h('p', { class: 'error' }, `No se entiende el importe${p.importeTexto ? ` "${p.importeTexto}"` : ''}. Escríbelo o descarta el pago.`),
