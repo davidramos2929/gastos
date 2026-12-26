@@ -351,6 +351,7 @@ function vistaMes() {
     desglose(L.presupuesto(estado, mes)),
     h('button', { type: 'button', class: 'secundario', onclick: exportarPdf }, 'Exportar PDF'),
     ...seccionLimites(),
+    ...seccionEvolucion(),
     r.gastos ? grafica(r) : h('p', { class: 'vacio' }, 'No hay gastos este mes.'),
     r.gastos ? h('ul', { class: 'tarjeta lista' }, r.categorias.map((x) => {
       const c = categoria(x.id);
@@ -364,6 +365,29 @@ function vistaMes() {
           h('small', {}, porcentaje.format(x.parte))),
         h('span', { class: 'cifra' }, L.euros(x.total)));
     })) : null,
+  ];
+}
+
+// ---------- Evolución ----------
+
+/** Barras horizontales: en el iPhone caben los doce importes sin amontonarse. */
+function seccionEvolucion() {
+  const meses = L.evolucion(estado, mes);
+  const maximo = Math.max(1, ...meses.flatMap((m) => [m.gastos, m.ahorro]));
+  const linea = (nombre, clase, valor) => {
+    const barra = h('i', { class: clase });
+    barra.style.setProperty('width', `${(valor / maximo) * 100}%`);
+    return h('div', { class: 'serie' },
+      h('small', {}, nombre),
+      h('span', { class: 'pista', 'aria-hidden': 'true' }, barra),
+      h('span', { class: 'cifra' }, L.euros(valor)));
+  };
+  return [
+    h('h2', {}, 'Evolución'),
+    h('ul', { class: 'tarjeta lista evolucion' }, meses.map((m) => h('li', {},
+      h('h3', {}, L.nombreMes(m.mes)),
+      linea('Gastos', 'gastos', m.gastos),
+      linea('Ahorro', 'ahorro', m.ahorro)))),
   ];
 }
 
@@ -697,15 +721,6 @@ async function desactivarBloqueo() {
     alert('No se ha comprobado Face ID. El bloqueo sigue activado.');
   }
 }
-
-/*
- * Intento de tapar los datos en la vista de apps recientes: al perder el foco, antes de
- * pasar a segundo plano. iOS no garantiza que la imagen se tome después.
- */
-const tapar = (si) => document.body.classList.toggle('tapado', si);
-for (const aviso of ['blur', 'pagehide']) window.addEventListener(aviso, () => { if (llave) tapar(true); });
-for (const aviso of ['focus', 'pageshow', 'pointerdown']) window.addEventListener(aviso, () => tapar(false));
-document.addEventListener('visibilitychange', () => { if (!document.hidden) tapar(false); });
 
 const VISTAS = { inicio: vistaInicio, cuentas: vistaCuentas, movimientos: vistaMovimientos, mes: vistaMes, ajustes: vistaAjustes };
 

@@ -228,6 +228,15 @@ export function deshacerPaso(estado, id) {
   return true;
 }
 
+/** Gastos y ahorro de los meses que terminan en el indicado, con las cifras de su resumen. */
+export function evolucion(estado, hasta, hoy = isoLocal(), cuantos = 6) {
+  return Array.from({ length: cuantos }, (_, i) => {
+    const mes = moverMes(hasta, i + 1 - cuantos);
+    const p = presupuesto(estado, mes, hoy);
+    return { mes, gastos: p.fijos + p.resto, ahorro: p.ahorro };
+  });
+}
+
 /** Mueve el dinero entre las cuentas. Con signo -1 deshace un traspaso. */
 export function aplicarTraspaso(estado, t, signo = 1, hoy = isoLocal()) {
   for (const c of estado.cuentas) {
