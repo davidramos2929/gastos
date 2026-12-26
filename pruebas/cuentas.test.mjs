@@ -9,7 +9,7 @@ test('el total suma las cuentas, también negativas, y no toca "Dinero disponibl
   const e = con(cuenta(), cuenta({ id: 'b', importe: -2550 }));
   assert.equal(L.totalCuentas(e.cuentas), 97450);
   assert.equal(L.totalCuentas(undefined), 0);
-  assert.equal(L.disponible(e).actual, 0);
+  assert.equal(L.presupuesto(e, '2026-12').disponible, 0);
 });
 
 test('las cuentas van en la copia; una antigua se importa sin ellas', () => {

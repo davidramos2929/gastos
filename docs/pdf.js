@@ -1,6 +1,6 @@
 // Crea el PDF del resumen de un mes en el propio dispositivo, sin librerías.
 // Usa las letras Helvetica que trae cualquier lector de PDF: no admiten emojis.
-import { euros, fechaEs, isoLocal, nombreMes, ordenados, resumenMes } from './logic.js';
+import { euros, fechaEs, isoLocal, mesDe, nombreMes, ordenados, presupuesto, resumenMes } from './logic.js';
 
 const ANCHO = 595; // A4 en puntos.
 const ALTO = 842;
@@ -67,7 +67,11 @@ export function crearPdfMes(estado, mes, hoy = isoLocal()) {
   const r = resumenMes(estado, mes);
   const categoria = new Map(estado.categorias.map((c) => [c.id, c]));
   // Del día 1 en adelante, como un extracto.
-  const movimientos = ordenados(estado.movimientos.filter((m) => m.fecha.startsWith(mes))).reverse();
+  // La nómina cobrada a final del mes anterior sale en este.
+  const movimientos = ordenados(estado.movimientos.filter((m) => mesDe(estado, m) === mes)).reverse();
+  const p = presupuesto(estado, mes, hoy);
+  const banco = (id) => estado.cuentas?.find((c) => c.id === id)?.banco ?? 'Cuenta borrada';
+  const traspasos = ordenados((estado.traspasos ?? []).filter((t) => t.fecha.startsWith(mes))).reverse();
   const porcentaje = new Intl.NumberFormat('es-ES', { style: 'percent', maximumFractionDigits: 0 });
 
   const paginas = [];
@@ -95,12 +99,30 @@ export function crearPdfMes(estado, mes, hoy = isoLocal()) {
   texto(`Generado el ${fechaEs(hoy)}`, MARGEN, y, { color: GRIS });
 
   y -= 34;
-  for (const [etiqueta, valor] of [['Ingresos', r.ingresos], ['Gastos', r.gastos], ['Diferencia', r.balance]]) {
+  const menos = (n) => (n ? `−${euros(n)}` : euros(0));
+  for (const [etiqueta, valor] of [['Ingresos', euros(p.ingresos)], ['Ahorro', menos(p.ahorro)], ['Traspasos', menos(p.traspasos)],
+    [p.fijosPendientes ? `Gastos fijos, por cobrar ${euros(p.fijosPendientes)}` : 'Gastos fijos', menos(p.fijos)],
+    ['Resto de gastos', menos(p.resto)], ['Disponible', euros(p.disponible)]]) {
     texto(etiqueta, MARGEN, y, { tam: 12 });
-    texto(euros(valor), DERECHA, y, { tam: 12, negrita: true, derecha: true });
+    texto(valor, DERECHA, y, { tam: 12, negrita: true, derecha: true });
     y -= 20;
   }
 
+  if (traspasos.length) {
+    titulo(`Traspasos (${traspasos.length})`);
+    for (const t of traspasos) {
+      if (y - 18 < PIE) paginaNueva();
+      y -= 16;
+      texto(fechaEs(t.fecha), MARGEN, y);
+      texto(`De ${banco(t.origen)} a ${banco(t.destino)}`, 118, y, { maximo: 250 });
+      texto(!t.dePrincipal ? 'No resta' : t.esAhorro ? 'Ahorro' : 'Resta', 380, y, { color: GRIS });
+      texto(euros(t.importe), DERECHA, y, { derecha: true });
+      y -= 5;
+      raya(y);
+    }
+  }
+
+  if (y - 70 < PIE) paginaNueva();
   titulo('Gasto por categoría');
   if (!r.categorias.length) {
     y -= 18;

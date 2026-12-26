@@ -31,6 +31,9 @@ export function estadoInicial() {
     importados: {}, // línea de Apple Pay -> veces ya revisada
     fijos: [], // gastos que se repiten cada mes
     cuentas: [], // saldos apuntados a mano; no se mueven con los movimientos
+    principal: null, // cuenta donde se cobra la nómina
+    traspasos: [], // dinero que pasa de una cuenta a otra
+    ahorros: {}, // mes desde el que vale -> ahorro fijado cada mes
   };
 }
 
@@ -103,17 +106,64 @@ export function moverMes(mes, delta) {
   return isoLocal(new Date(a, m - 1 + delta, 1)).slice(0, 7);
 }
 
-const conSigno = (m) => (m.tipo === 'ingreso' ? m.importe : -m.importe);
+// ---------- Disponible de cada mes ----------
 
-/** Saldo inicial + ingresos − gastos hasta hoy. Lo futuro se informa aparte. */
-export function disponible(estado, hoy = isoLocal()) {
-  let actual = estado.saldoInicial;
-  let futuro = 0;
+/** La categoría que viene marcada como nómina, salvo que se haya cambiado. */
+export const esNomina = (c) => c?.esNomina ?? c?.id === 'nomina';
+
+/** Mes en el que cuenta un movimiento: la nómina desde el día 20 es del mes siguiente. */
+export function mesDe(estado, m) {
+  const mes = m.fecha.slice(0, 7);
+  const adelantada = m.tipo === 'ingreso' && Number(m.fecha.slice(8)) >= 20
+    && esNomina(estado.categorias.find((c) => c.id === m.categoriaId));
+  return adelantada ? moverMes(mes, 1) : mes;
+}
+
+export function ahorroFijado(estado, mes) {
+  const desde = Object.keys(estado.ahorros ?? {}).filter((k) => k <= mes).sort().at(-1);
+  return desde ? estado.ahorros[desde] : 0;
+}
+
+/**
+ * Cada mes empieza de cero. Los gastos fijos activos se restan desde el día 1;
+ * al apuntarse dejan de estar "por cobrar", así que no se restan dos veces.
+ */
+export function presupuesto(estado, mes, hoy = isoLocal()) {
+  let ingresos = 0;
+  let fijosApuntados = 0;
+  let resto = 0;
   for (const m of estado.movimientos) {
-    if (m.fecha <= hoy) actual += conSigno(m);
-    else futuro += conSigno(m);
+    if (mesDe(estado, m) !== mes) continue;
+    if (m.tipo === 'ingreso') ingresos += m.importe;
+    else if (m.id.startsWith('fijo-')) fijosApuntados += m.importe;
+    else resto += m.importe;
   }
-  return { actual, futuro };
+  // En meses pasados solo cuenta lo que se apuntó de verdad.
+  const fijosPendientes = mes < hoy.slice(0, 7) ? 0 : (estado.fijos ?? [])
+    .filter((f) => f.activo && f.siguiente <= mes)
+    .reduce((suma, f) => suma + f.importe, 0);
+
+  // Solo restan los traspasos que salieron de la cuenta principal.
+  let comoAhorro = 0;
+  let traspasos = 0;
+  for (const t of estado.traspasos ?? []) {
+    if (!t.dePrincipal || !t.fecha.startsWith(mes)) continue;
+    if (t.esAhorro) comoAhorro += t.importe;
+    else traspasos += t.importe;
+  }
+  // Traspasar el ahorro fijado no lo resta otra vez.
+  const ahorro = Math.max(ahorroFijado(estado, mes), comoAhorro);
+  const fijos = fijosApuntados + fijosPendientes;
+  return { ingresos, ahorro, traspasos, fijos, fijosPendientes, resto, disponible: ingresos - ahorro - traspasos - fijos - resto };
+}
+
+/** Mueve el dinero entre las cuentas. Con signo -1 deshace un traspaso. */
+export function aplicarTraspaso(estado, t, signo = 1, hoy = isoLocal()) {
+  for (const c of estado.cuentas) {
+    if (c.id !== t.origen && c.id !== t.destino) continue;
+    c.importe += (c.id === t.origen ? -t.importe : t.importe) * signo;
+    c.actualizado = hoy;
+  }
 }
 
 export function resumenMes(estado, mes) {
@@ -183,7 +233,8 @@ export function leerCopia(texto) {
   const ids = new Map();
   for (const c of d.categorias) {
     if (typeof c?.id !== 'string' || typeof c.nombre !== 'string' || !['gasto', 'ingreso'].includes(c.tipo)
-      || typeof c.icono !== 'string' || !/^#[0-9a-f]{6}$/i.test(c.color) || ids.has(c.id)) {
+      || typeof c.icono !== 'string' || !/^#[0-9a-f]{6}$/i.test(c.color) || ids.has(c.id)
+      || (c.esNomina !== undefined && typeof c.esNomina !== 'boolean')) {
       mal('La copia tiene una categoría dañada.');
     }
     ids.set(c.id, c.tipo);
@@ -231,7 +282,27 @@ export function leerCopia(texto) {
     }
     idsCuentas.add(c.id);
   }
-  return { ...d, importados: imp, fijos, cuentas };
+  // Ni las anteriores al disponible por mes.
+  const principal = d.principal ?? null;
+  const ahorros = d.ahorros ?? {};
+  const traspasos = d.traspasos ?? [];
+  if (principal !== null && typeof principal !== 'string') mal('La copia tiene dañada la cuenta principal.');
+  if (typeof ahorros !== 'object' || Array.isArray(ahorros) || !Object.entries(ahorros)
+    .every(([k, v]) => /^\d{4}-(0[1-9]|1[0-2])$/.test(k) && Number.isSafeInteger(v) && v >= 0)) {
+    mal('La copia tiene dañado el ahorro.');
+  }
+  const idsTraspasos = new Set();
+  if (!Array.isArray(traspasos)) mal('La copia tiene dañados los traspasos.');
+  for (const t of traspasos) {
+    if (typeof t?.id !== 'string' || idsTraspasos.has(t.id) || !fecha(t.fecha)
+      || !Number.isSafeInteger(t.importe) || t.importe <= 0 || typeof t.origen !== 'string'
+      || typeof t.destino !== 'string' || t.origen === t.destino
+      || typeof t.esAhorro !== 'boolean' || typeof t.dePrincipal !== 'boolean') {
+      mal('La copia tiene un traspaso dañado.');
+    }
+    idsTraspasos.add(t.id);
+  }
+  return { ...d, importados: imp, fijos, cuentas, principal, ahorros, traspasos };
 }
 
 export const totalCuentas = (cuentas = []) => cuentas.reduce((suma, c) => suma + c.importe, 0);

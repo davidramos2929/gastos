@@ -173,6 +173,12 @@ dialog header button[type="submit"] { justify-self: end; }
 .total-cuentas small, .total-cuentas .texto > span { display: block; }
 .total-cuentas strong { white-space: normal; }
 .cuentas { margin-top: 12px; }
+.desglose { list-style: none; padding: 4px 16px; }
+.desglose li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; }
+.desglose li + li { border-top: 1px solid var(--linea); }
+.desglose li:last-child { font-weight: 700; }
+.desglose small { display: block; }
+.desglose + .secundario { margin-top: 12px; }
 .volver { padding: 6px 0 10px; }
 .importar { margin-top: 12px; }
 .pago { border: 0; padding: 14px 16px; display: grid; gap: 10px; min-width: 0; overflow-wrap: anywhere; }

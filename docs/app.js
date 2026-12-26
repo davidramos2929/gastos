@@ -208,16 +208,44 @@ function fila(m) {
       h('span', { class: 'icono', color: c.color, 'aria-hidden': 'true' }, c.icono),
       h('span', { class: 'texto' },
         h('strong', {}, m.comercio || c.nombre),
-        h('small', {}, m.comercio ? `${c.nombre} · ${L.fechaEs(m.fecha)}` : L.fechaEs(m.fecha))),
+        h('small', {}, m.comercio ? `${c.nombre} · ${L.fechaEs(m.fecha)}` : L.fechaEs(m.fecha)),
+        L.mesDe(estado, m) !== m.fecha.slice(0, 7) && h('small', {}, `Cuenta para ${L.nombreMes(L.mesDe(estado, m))}`)),
       h('span', { class: `cifra ${m.tipo}` }, `${m.tipo === 'ingreso' ? '+' : '−'}${L.euros(m.importe)}`)));
 }
 
 const lista = (movimientos) => h('ul', { class: 'tarjeta lista' }, movimientos.map(fila));
 
-function totales(r) {
-  return h('div', { class: 'totales' },
-    h('div', { class: 'tarjeta' }, h('small', {}, 'Ingresos'), h('strong', { class: 'ingreso' }, L.euros(r.ingresos))),
-    h('div', { class: 'tarjeta' }, h('small', {}, 'Gastos'), h('strong', { class: 'gasto' }, L.euros(r.gastos))));
+function desglose(p) {
+  const linea = (nombre, valor, nota) => h('li', {},
+    h('span', {}, nombre, nota && h('small', {}, nota)),
+    h('span', { class: 'cifra' }, valor));
+  const menos = (n) => (n ? `−${L.euros(n)}` : L.euros(0));
+  return h('ul', { class: 'tarjeta desglose' },
+    linea('Ingresos', L.euros(p.ingresos)),
+    linea('Ahorro', menos(p.ahorro)),
+    linea('Traspasos', menos(p.traspasos)),
+    linea('Gastos fijos', menos(p.fijos), p.fijosPendientes ? `${L.euros(p.fijosPendientes)} por cobrar` : null),
+    linea('Resto de gastos', menos(p.resto)),
+    linea('Disponible', L.euros(p.disponible)));
+}
+
+function editarAhorro() {
+  const mesActual = L.isoLocal().slice(0, 7);
+  const actualAhorro = L.ahorroFijado(estado, mesActual);
+  const campo = h('input', {
+    class: 'importe', inputmode: 'decimal', autocomplete: 'off', placeholder: '0,00', 'aria-label': 'Ahorro cada mes',
+    value: actualAhorro ? L.importeEditable(actualAhorro) : '',
+  });
+  const error = h('p', { class: 'error', role: 'alert' });
+  abrirHoja('Ahorro del mes', async () => {
+    const valor = campo.value.trim() ? L.leerImporte(campo.value) : 0;
+    if (valor === null) { error.textContent = 'Escribe un importe, por ejemplo 200,00.'; return false; }
+    return cambiar((e) => { e.ahorros = { ...e.ahorros, [mesActual]: valor }; });
+  },
+  h('p', {}, `Se resta del disponible desde ${L.nombreMes(mesActual)} y se repite cada mes hasta que lo cambies.`),
+  h('div', { class: 'campo-importe' }, campo, h('span', { 'aria-hidden': 'true' }, '€')),
+  error);
+  campo.focus();
 }
 
 function recordatorioCopia() {
@@ -235,19 +263,19 @@ async function iniciarAviso() {
 }
 
 function vistaInicio() {
-  const d = L.disponible(estado);
+  const esteMes = L.isoLocal().slice(0, 7);
+  const p = L.presupuesto(estado, esteMes);
   const recientes = L.ordenados(estado.movimientos).slice(0, 5);
   return [
     h('section', { class: 'saldo' },
-      h('small', {}, 'Dinero disponible'),
-      h('p', { class: d.actual < 0 ? 'negativo' : '' }, L.euros(d.actual)),
-      d.futuro !== 0 && h('small', {}, `Con fecha futura: ${L.euros(d.futuro)}`),
-      h('button', { type: 'button', onclick: ajustarSaldo }, 'Ajustar saldo')),
+      h('small', {}, `Disponible de ${L.nombreMes(esteMes)}`),
+      h('p', { class: p.disponible < 0 ? 'negativo' : '' }, L.euros(p.disponible)),
+      h('button', { type: 'button', onclick: editarAhorro }, `Ahorro del mes: ${L.euros(L.ahorroFijado(estado, esteMes))}`)),
     tarjetaCuentas(),
     botonApplePay(),
     L.avisoCopia(estado) && recordatorioCopia(),
-    h('h2', {}, L.nombreMes(L.isoLocal().slice(0, 7))),
-    totales(L.resumenMes(estado, L.isoLocal().slice(0, 7))),
+    h('h2', {}, L.nombreMes(esteMes)),
+    desglose(p),
     h('h2', {}, 'Últimos movimientos'),
     recientes.length ? lista(recientes)
       : h('p', { class: 'vacio' }, 'Todavía no hay nada. Toca + para añadir tu primer gasto.'),
@@ -302,8 +330,7 @@ function vistaMes() {
       h('button', { type: 'button', 'aria-label': 'Mes anterior', onclick: () => { mes = L.moverMes(mes, -1); pintar(); } }, '‹'),
       h('h1', {}, L.nombreMes(mes)),
       h('button', { type: 'button', 'aria-label': 'Mes siguiente', onclick: () => { mes = L.moverMes(mes, 1); pintar(); } }, '›')),
-    totales(r),
-    h('p', { class: 'balance' }, `Balance del mes: ${L.euros(r.balance)}`),
+    desglose(L.presupuesto(estado, mes)),
     h('button', { type: 'button', class: 'secundario', onclick: exportarPdf }, 'Exportar PDF'),
     r.gastos ? grafica(r) : h('p', { class: 'vacio' }, 'No hay gastos este mes.'),
     r.gastos ? h('ul', { class: 'tarjeta lista' }, r.categorias.map((x) => {
@@ -416,11 +443,92 @@ function vistaCuentas() {
         h('button', { type: 'button', class: 'fila', onclick: () => editarCuenta(c.id) },
           h('span', { class: 'texto' },
             h('strong', {}, c.banco),
+            c.id === estado.principal && h('small', {}, '⭐ Cuenta principal'),
             c.nota && h('small', {}, c.nota),
             h('small', {}, `Actualizado: ${L.fechaEs(c.actualizado)}`)),
           h('span', { class: 'cifra' }, L.euros(c.importe))))),
       h('li', {}, h('button', { type: 'button', class: 'fila enlace', onclick: () => editarCuenta(null) }, '+ Añadir cuenta'))),
+    h('h2', {}, 'Traspasos'),
+    h('ul', { class: 'tarjeta lista' },
+      L.ordenados(estado.traspasos ?? []).map(filaTraspaso),
+      h('li', {}, h('button', { type: 'button', class: 'fila enlace', onclick: () => editarTraspaso(null) }, '+ Añadir traspaso'))),
   ];
+}
+
+const banco = (id) => estado.cuentas?.find((c) => c.id === id)?.banco ?? 'Cuenta borrada';
+
+function filaTraspaso(t) {
+  return h('li', {},
+    h('button', { type: 'button', class: 'fila', onclick: () => editarTraspaso(t.id) },
+      h('span', { class: 'texto' },
+        h('strong', {}, `${banco(t.origen)} → ${banco(t.destino)}`),
+        h('small', {}, [L.fechaEs(t.fecha), t.esAhorro && 'Ahorro del mes', !t.dePrincipal && 'No resta del disponible'].filter(Boolean).join(' · '))),
+      h('span', { class: 'cifra' }, L.euros(t.importe))));
+}
+
+function editarTraspaso(id) {
+  const original = estado.traspasos?.find((t) => t.id === id);
+  const cuentas = estado.cuentas ?? [];
+  if (!original && (cuentas.length < 2 || !cuentas.some((c) => c.id === estado.principal))) {
+    alert('Para apuntar traspasos necesitas al menos dos cuentas y marcar una como principal.');
+    return;
+  }
+  const opciones = (elegida) => h('select', {}, cuentas.map((c) =>
+    h('option', { value: c.id, selected: c.id === elegida }, c.banco)));
+  const origen = opciones(original?.origen ?? estado.principal);
+  const destino = opciones(original?.destino ?? cuentas.find((c) => c.id !== estado.principal)?.id);
+  const importe = h('input', {
+    type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0,00',
+    value: original ? L.importeEditable(original.importe) : '',
+  });
+  const fechaTexto = h('span', {}, L.fechaEs(original?.fecha ?? L.isoLocal()));
+  const fecha = h('input', {
+    type: 'date', value: original?.fecha ?? L.isoLocal(), 'aria-label': 'Fecha',
+    onchange: () => { fechaTexto.textContent = L.fechaEs(fecha.value || L.isoLocal()); },
+    onclick: () => { try { fecha.showPicker(); } catch { /* iOS lo abre solo */ } },
+  });
+  const esAhorro = h('input', { type: 'checkbox', checked: original?.esAhorro ?? false });
+  const error = h('p', { class: 'error', role: 'alert' });
+  const quitar = (e) => {
+    const t = e.traspasos.find((x) => x.id === id);
+    L.aplicarTraspaso(e, t, -1);
+    e.traspasos = e.traspasos.filter((x) => x.id !== id);
+  };
+
+  async function borrar() {
+    if (!confirm('¿Borrar este traspaso? El importe volverá a la cuenta de origen.')) return;
+    if (await cambiar(quitar)) hoja.close();
+  }
+
+  abrirHoja(original ? 'Editar traspaso' : 'Nuevo traspaso', async () => {
+    const centimos = L.leerImporte(importe.value);
+    if (!centimos) { error.textContent = 'Escribe un importe mayor que cero, por ejemplo 200,00.'; return false; }
+    if (!origen.value || !destino.value || origen.value === destino.value) { error.textContent = 'Elige dos cuentas distintas.'; return false; }
+    const nuevo = {
+      id: original?.id ?? L.nuevoId(), creado: original?.creado ?? Date.now(),
+      fecha: fecha.value || L.isoLocal(), importe: centimos, origen: origen.value, destino: destino.value,
+      esAhorro: esAhorro.checked,
+      // Cambiar de cuenta principal no reescribe los traspasos ya hechos.
+      dePrincipal: original?.origen === origen.value ? original.dePrincipal : origen.value === estado.principal,
+    };
+    return cambiar((e) => {
+      e.traspasos ??= [];
+      // Si no cambian cuentas ni importe, los saldos se quedan como están.
+      const mismo = original && original.origen === nuevo.origen && original.destino === nuevo.destino && original.importe === nuevo.importe;
+      if (original && !mismo) quitar(e);
+      if (!mismo) L.aplicarTraspaso(e, nuevo);
+      const i = e.traspasos.findIndex((x) => x.id === nuevo.id);
+      if (i >= 0) e.traspasos[i] = nuevo;
+      else e.traspasos.push(nuevo);
+    });
+  },
+  h('label', { class: 'campo' }, 'Desde', origen),
+  h('label', { class: 'campo' }, 'Hacia', destino),
+  h('label', { class: 'campo' }, 'Importe (€)', importe),
+  h('div', { class: 'campo' }, 'Fecha', h('div', { class: 'fecha' }, fechaTexto, fecha)),
+  h('label', { class: 'casilla' }, esAhorro, 'Es mi ahorro del mes'),
+  error,
+  original && h('button', { type: 'button', class: 'peligro', onclick: borrar }, 'Borrar traspaso'));
 }
 
 function editarCuenta(id) {
@@ -433,11 +541,15 @@ function editarCuenta(id) {
   // El teclado decimal del iPhone no tiene el signo menos.
   const signo = h('input', { type: 'checkbox', checked: original?.importe < 0 });
   const nota = h('input', { type: 'text', maxlength: '80', autocomplete: 'off', placeholder: 'Opcional', value: original?.nota ?? '' });
+  const esPrincipal = h('input', { type: 'checkbox', checked: Boolean(original) && original.id === estado.principal });
   const error = h('p', { class: 'error', role: 'alert' });
 
   async function borrar() {
-    if (!confirm(`¿Borrar la cuenta "${original.banco}"?`)) return;
-    if (await cambiar((e) => { e.cuentas = e.cuentas.filter((c) => c.id !== id); })) hoja.close();
+    if (!confirm(`¿Borrar la cuenta "${original.banco}"? Sus traspasos se quedan apuntados.`)) return;
+    if (await cambiar((e) => {
+      e.cuentas = e.cuentas.filter((c) => c.id !== id);
+      if (e.principal === id) e.principal = null;
+    })) hoja.close();
   }
 
   abrirHoja(original ? 'Editar cuenta' : 'Nueva cuenta', async () => {
@@ -456,12 +568,15 @@ function editarCuenta(id) {
       const i = e.cuentas.findIndex((c) => c.id === nueva.id);
       if (i >= 0) e.cuentas[i] = nueva;
       else e.cuentas.push(nueva);
+      if (esPrincipal.checked) e.principal = nueva.id;
+      else if (e.principal === nueva.id) e.principal = null;
     });
   },
   h('label', { class: 'campo' }, 'Banco', banco),
   h('label', { class: 'campo' }, 'Importe (€)', importe),
   h('label', { class: 'casilla' }, signo, 'Está en negativo'),
   h('label', { class: 'campo' }, 'Nota (sin IBAN ni claves)', nota),
+  h('label', { class: 'casilla' }, esPrincipal, 'Es mi cuenta principal (cobro la nómina)'),
   error,
   original && h('button', { type: 'button', class: 'peligro', onclick: borrar }, 'Borrar cuenta'));
   if (!original) banco.focus();
@@ -657,37 +772,14 @@ function revisarPagos({ pendientes, ilegibles, yaRevisados }) {
       ...ilegibles.slice(0, 20).map((l) => h('small', {}, l))));
 }
 
-// ---------- Saldo, categorías y copias ----------
-
-function ajustarSaldo() {
-  const d = L.disponible(estado);
-  const campo = h('input', {
-    class: 'importe', inputmode: 'decimal', autocomplete: 'off', 'aria-label': 'Dinero que tienes hoy',
-    value: L.importeEditable(d.actual),
-  });
-  // El teclado decimal del iPhone no tiene el signo menos.
-  const signo = h('input', { type: 'checkbox', checked: d.actual < 0 });
-  campo.value = campo.value.replace('-', '');
-  const error = h('p', { class: 'error', role: 'alert' });
-  abrirHoja('Ajustar saldo', async () => {
-    const valor = L.leerImporte(campo.value);
-    if (valor === null) { error.textContent = 'Escribe un importe, por ejemplo 850,00.'; return false; }
-    const deseado = signo.checked ? -valor : valor;
-    return cambiar((e) => { e.saldoInicial = deseado - (d.actual - estado.saldoInicial); });
-  },
-  h('p', {}, '¿Cuánto dinero tienes hoy? A partir de ahí, la app suma ingresos y resta gastos.'),
-  h('div', { class: 'campo-importe' }, campo, h('span', { 'aria-hidden': 'true' }, '€')),
-  h('label', { class: 'casilla' }, signo, 'Estoy en números rojos'),
-  error);
-  campo.focus();
-  campo.select();
-}
+// ---------- Categorías y copias ----------
 
 function editarCategoria(id, tipoNuevo) {
   const original = categoria(id);
   const c = original ? { ...original } : { id: L.nuevoId(), nombre: '', tipo: tipoNuevo, icono: '🏷️', color: L.PALETA[4] };
   const nombre = h('input', { type: 'text', maxlength: '30', value: c.nombre, autocomplete: 'off' });
   const icono = h('input', { type: 'text', maxlength: '8', value: c.icono, autocomplete: 'off' });
+  const nomina = h('input', { type: 'checkbox', checked: L.esNomina(original) });
   const colores = h('div', { class: 'colores' });
   const pintarColores = () => colores.replaceChildren(...L.PALETA.map((color, i) =>
     h('button', {
@@ -721,6 +813,7 @@ function editarCategoria(id, tipoNuevo) {
     const limpio = nombre.value.trim();
     if (!limpio) { error.textContent = 'Ponle un nombre.'; return false; }
     const nueva = { ...c, nombre: limpio, icono: icono.value.trim() || '🏷️' };
+    if (c.tipo === 'ingreso') nueva.esNomina = nomina.checked;
     return cambiar((e) => {
       const i = e.categorias.findIndex((x) => x.id === nueva.id);
       if (i >= 0) e.categorias[i] = nueva;
@@ -730,6 +823,7 @@ function editarCategoria(id, tipoNuevo) {
   h('label', { class: 'campo' }, 'Nombre', nombre),
   h('label', { class: 'campo' }, 'Icono (un emoji)', icono),
   h('div', { class: 'campo' }, 'Color', colores),
+  c.tipo === 'ingreso' && h('label', { class: 'casilla' }, nomina, 'Es nómina (desde el día 20, para el mes siguiente)'),
   error,
   original && otras.length > 0 && queSeMueve && h('label', { class: 'campo' }, `Al borrar, mover ${queSeMueve} a`, destino),
   original && otras.length > 0 && h('button', { type: 'button', class: 'peligro', onclick: borrar }, 'Borrar categoría'));

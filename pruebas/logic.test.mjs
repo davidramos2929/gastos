@@ -40,10 +40,6 @@ function ejemplo() {
   return e;
 }
 
-test('disponible separa lo futuro', () => {
-  assert.deepEqual(L.disponible(ejemplo(), '2026-12-26'), { actual: 105500, futuro: -2000 });
-});
-
 test('resumen del mes', () => {
   const r = L.resumenMes(ejemplo(), '2026-12');
   assert.equal(r.ingresos, 100000);
