@@ -28,6 +28,7 @@ export function estadoInicial() {
       ({ id, nombre, tipo, icono, color: PALETA[c] })),
     movimientos: [],
     ultimaCopia: null,
+    importados: {}, // línea de Apple Pay -> veces ya revisada
   };
 }
 
@@ -185,5 +186,75 @@ export function leerCopia(texto) {
     }
     vistos.add(m.id);
   }
-  return d;
+  // Las copias anteriores al importador no traen este registro.
+  const imp = d.importados ?? {};
+  if (typeof imp !== 'object' || Array.isArray(imp)
+    || !Object.values(imp).every((n) => Number.isSafeInteger(n) && n > 0)) {
+    mal('La copia tiene dañado el registro de pagos importados.');
+  }
+  return { ...d, importados: imp };
+}
+
+// ---------- Archivo de Apple Pay: fecha hora;comercio;importe;tarjeta ----------
+
+/** Importe tal como lo escribe Wallet: "1,23 €", "-4,50 EUR"... */
+function leerImporteWallet(texto) {
+  const limpio = texto.replace(/€|EUR/gi, '').replace(/\s/g, '').replace(/^\+/, '');
+  return leerImporte(limpio, { permitirNegativo: true }) || null;
+}
+
+function leerLinea(linea) {
+  const campos = linea.split(';').map((c) => c.trim());
+  if (campos.length < 4) return null;
+  const f = campos[0].match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}),?(?:\s+(\d{1,2}):(\d{2}))?$/);
+  if (!f) return null;
+  const [, d, m, a, hh = '12', mm = '00'] = f;
+  const fecha = `${a}-${dos(m)}-${dos(d)}`;
+  if (!fechaValida(fecha) || Number(hh) > 23 || Number(mm) > 59) return null;
+  // Si el nombre del comercio lleva ";", se vuelve a unir.
+  const comercio = campos.slice(1, -2).join(';');
+  const importeTexto = campos.at(-2);
+  const tarjeta = campos.at(-1);
+  return {
+    clave: [`${fecha} ${dos(hh)}:${mm}`, comercio, importeTexto.replace(/\s/g, ''), tarjeta].join(';'),
+    fecha,
+    hora: `${dos(hh)}:${mm}`,
+    momento: new Date(`${fecha}T${dos(hh)}:${mm}:00`).getTime(),
+    comercio,
+    importe: leerImporteWallet(importeTexto),
+    importeTexto,
+    tarjeta,
+  };
+}
+
+/**
+ * Pagos del archivo que aún no se han revisado. Se cuentan las repeticiones:
+ * dos líneas idénticas son dos pagos, pero releer el archivo no los duplica.
+ */
+export function pagosPendientes(texto, importados = {}) {
+  const pendientes = [];
+  const ilegibles = [];
+  const vistas = new Map();
+  let yaRevisados = 0;
+  for (const cruda of texto.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)) {
+    const linea = cruda.trim();
+    if (!linea) continue;
+    const pago = leerLinea(linea);
+    if (!pago) { ilegibles.push(linea); continue; }
+    const vez = (vistas.get(pago.clave) ?? 0) + 1;
+    vistas.set(pago.clave, vez);
+    if (vez <= (Object.hasOwn(importados, pago.clave) ? importados[pago.clave] : 0)) yaRevisados++;
+    else pendientes.push(pago);
+  }
+  return { pendientes, ilegibles, yaRevisados };
+}
+
+/** Categoría usada la última vez en ese comercio; si no, "Otros". */
+export function categoriaSugerida(estado, tipo, comercio) {
+  const q = comercio.toLocaleLowerCase('es');
+  const anterior = q && ordenados(estado.movimientos)
+    .find((m) => m.tipo === tipo && m.comercio.toLocaleLowerCase('es') === q);
+  if (anterior) return anterior.categoriaId;
+  const deTipo = estado.categorias.filter((c) => c.tipo === tipo);
+  return (deTipo.find((c) => /^otros/i.test(c.nombre)) ?? deTipo[0]).id;
 }

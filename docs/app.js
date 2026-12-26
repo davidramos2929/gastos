@@ -234,6 +234,7 @@ function vistaInicio() {
       h('p', { class: d.actual < 0 ? 'negativo' : '' }, L.euros(d.actual)),
       d.futuro !== 0 && h('small', {}, `Con fecha futura: ${L.euros(d.futuro)}`),
       h('button', { type: 'button', onclick: ajustarSaldo }, 'Ajustar saldo')),
+    botonApplePay(),
     copiaPendiente() && h('button', { type: 'button', class: 'recordatorio', onclick: () => ir('ajustes') },
       '💾 Haz una copia de seguridad'),
     h('h2', {}, L.nombreMes(L.isoLocal().slice(0, 7))),
@@ -352,6 +353,96 @@ function ir(nombre) {
   actual = nombre;
   pintar();
   window.scrollTo(0, 0);
+}
+
+// ---------- Importar pagos de Apple Pay ----------
+
+function botonApplePay() {
+  const archivo = h('input', { type: 'file', accept: '.txt,text/plain', class: 'oculto', onchange: (e) => leerPagos(e.target) });
+  return h('div', {},
+    h('button', { type: 'button', class: 'secundario importar', onclick: () => archivo.click() }, 'Importar pagos de Apple Pay'),
+    archivo);
+}
+
+async function leerPagos(entrada) {
+  const fichero = entrada.files[0];
+  entrada.value = '';
+  if (!fichero) return;
+  let texto;
+  try {
+    texto = await fichero.text();
+  } catch {
+    alert('No se ha podido leer el archivo.');
+    return;
+  }
+  const r = L.pagosPendientes(texto, estado.importados);
+  if (!r.pendientes.length && !r.ilegibles.length) {
+    avisar(r.yaRevisados ? 'No hay pagos nuevos' : 'El archivo está vacío');
+    return;
+  }
+  revisarPagos(r);
+}
+
+function revisarPagos({ pendientes, ilegibles, yaRevisados }) {
+  const filas = pendientes.map((p) => {
+    const tipo = p.importe < 0 ? 'ingreso' : 'gasto';
+    const importe = h('input', {
+      type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0,00',
+      value: p.importe ? L.importeEditable(Math.abs(p.importe)) : '',
+    });
+    const comercio = h('input', { type: 'text', autocomplete: 'off', maxlength: '60', value: p.comercio.slice(0, 60) });
+    const elegida = L.categoriaSugerida(estado, tipo, p.comercio);
+    const destino = h('select', {}, deTipo(tipo).map((c) =>
+      h('option', { value: c.id, selected: c.id === elegida }, `${c.icono} ${c.nombre}`)));
+    const descartar = h('input', { type: 'checkbox' });
+    const caja = h('fieldset', { class: 'tarjeta pago' },
+      h('legend', {}, `${L.fechaEs(p.fecha)} · ${p.hora}${tipo === 'ingreso' ? ' · Devolución' : ''}`),
+      h('label', { class: 'campo' }, 'Comercio', comercio),
+      h('label', { class: 'campo' }, 'Importe (€)', importe),
+      !p.importe && h('p', { class: 'error' }, `No se entiende el importe${p.importeTexto ? ` "${p.importeTexto}"` : ''}. Escríbelo o descarta el pago.`),
+      h('label', { class: 'campo' }, 'Categoría', destino),
+      p.tarjeta && h('small', {}, p.tarjeta),
+      h('label', { class: 'casilla' }, descartar, 'Descartar (rechazado o repetido)'));
+    return { p, tipo, importe, comercio, destino, descartar, caja };
+  });
+  const error = h('p', { class: 'error', role: 'alert' });
+
+  async function confirmar() {
+    const nuevos = [];
+    const revisados = [];
+    for (const f of filas) {
+      if (f.descartar.checked) { revisados.push(f.p.clave); continue; }
+      const centimos = L.leerImporte(f.importe.value);
+      if (!centimos) {
+        error.textContent = 'Falta un importe. Escríbelo o marca "Descartar".';
+        f.caja.scrollIntoView({ block: 'center' });
+        return false;
+      }
+      revisados.push(f.p.clave);
+      nuevos.push({
+        id: L.nuevoId(), tipo: f.tipo, importe: centimos, categoriaId: f.destino.value,
+        comercio: f.comercio.value.trim(), fecha: f.p.fecha, creado: f.p.momento,
+      });
+    }
+    const bien = await cambiar((e) => {
+      e.movimientos.push(...nuevos);
+      e.importados ??= {};
+      for (const clave of revisados) e.importados[clave] = (e.importados[clave] ?? 0) + 1;
+    });
+    if (bien) avisar(nuevos.length === 1 ? '1 pago importado' : `${nuevos.length} pagos importados`);
+    return bien;
+  }
+
+  abrirHoja('Revisar pagos', filas.length ? confirmar : null,
+    h('p', { class: 'balance' }, [
+      filas.length === 1 ? '1 pago nuevo' : `${filas.length} pagos nuevos`,
+      yaRevisados && `${yaRevisados} ya revisados antes`,
+    ].filter(Boolean).join(' · ')),
+    error,
+    ...filas.map((f) => f.caja),
+    ilegibles.length > 0 && h('div', { class: 'tarjeta pago' },
+      h('strong', {}, 'Líneas que no se han podido leer'),
+      ...ilegibles.slice(0, 20).map((l) => h('small', {}, l))));
 }
 
 // ---------- Saldo, categorías y copias ----------

@@ -67,3 +67,40 @@ test('copia: ida y vuelta, y rechazo de archivos dañados', () => {
   rota.movimientos[0].categoriaId = 'no-existe';
   assert.throws(() => L.leerCopia(L.crearCopia(rota)), /movimiento dañado/);
 });
+
+const archivo = [
+  '26/12/2026 01:18 ;PRUEBA;1,23;TARJETA PRUEBA',
+  '26/12/2026 09:41;Café; Bar Ficticio;2,50 €;TARJETA PRUEBA',
+  '26/12/2026 09:41;Café; Bar Ficticio;2,50 €;TARJETA PRUEBA',
+  '27/12/2026 10:00;;;TARJETA PRUEBA',
+  '27/12/2026 11:00;Tienda Inventada;-5,00\u00a0€;TARJETA PRUEBA',
+  'esto no es un pago',
+  '',
+].join('\r\n');
+
+test('archivo de Apple Pay', () => {
+  const r = L.pagosPendientes(`\uFEFF${archivo}`);
+  assert.deepEqual(r.pendientes.map((p) => p.importe), [123, 250, 250, null, -500]);
+  assert.equal(r.pendientes[0].fecha, '2026-12-26');
+  assert.equal(r.pendientes[0].hora, '01:18');
+  assert.equal(r.pendientes[1].comercio, 'Café;Bar Ficticio');
+  assert.deepEqual(r.ilegibles, ['esto no es un pago']);
+});
+
+test('releer el archivo no duplica, pero un pago igual nuevo sí entra', () => {
+  const importados = {};
+  for (const p of L.pagosPendientes(archivo).pendientes) importados[p.clave] = (importados[p.clave] ?? 0) + 1;
+  const otra = L.pagosPendientes(archivo, importados);
+  assert.equal(otra.pendientes.length, 0);
+  assert.equal(otra.yaRevisados, 5);
+  const mas = `${archivo}\n26/12/2026 09:41;Café; Bar Ficticio;2,50 €;TARJETA PRUEBA`;
+  assert.equal(L.pagosPendientes(mas, importados).pendientes.length, 1);
+});
+
+test('categoría sugerida y copias antiguas', () => {
+  const e = ejemplo();
+  assert.equal(L.categoriaSugerida(e, 'gasto', 'bar ficticio'), 'resta');
+  assert.equal(L.categoriaSugerida(e, 'gasto', 'Desconocido'), 'otrosg');
+  delete e.importados;
+  assert.deepEqual(L.leerCopia(L.crearCopia(e)).importados, {});
+});
