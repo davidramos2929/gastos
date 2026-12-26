@@ -29,6 +29,7 @@ export function estadoInicial() {
     movimientos: [],
     ultimaCopia: null,
     importados: {}, // línea de Apple Pay -> veces ya revisada
+    fijos: [], // gastos que se repiten cada mes
   };
 }
 
@@ -192,7 +193,57 @@ export function leerCopia(texto) {
     || !Object.values(imp).every((n) => Number.isSafeInteger(n) && n > 0)) {
     mal('La copia tiene dañado el registro de pagos importados.');
   }
-  return { ...d, importados: imp };
+  // Las copias anteriores a los gastos fijos tampoco traen esta lista.
+  const fijos = d.fijos ?? [];
+  const idsFijos = new Set();
+  if (!Array.isArray(fijos)) mal('La copia tiene dañados los gastos fijos.');
+  for (const f of fijos) {
+    if (typeof f?.id !== 'string' || idsFijos.has(f.id) || typeof f.nombre !== 'string' || !f.nombre
+      || !Number.isSafeInteger(f.importe) || f.importe <= 0 || ids.get(f.categoriaId) !== 'gasto'
+      || !Number.isInteger(f.dia) || f.dia < 1 || f.dia > 31 || typeof f.activo !== 'boolean'
+      || !/^\d{4}-(0[1-9]|1[0-2])$/.test(f.siguiente)) {
+      mal('La copia tiene un gasto fijo dañado.');
+    }
+    idsFijos.add(f.id);
+  }
+  return { ...d, importados: imp, fijos };
+}
+
+// ---------- Gastos fijos ----------
+
+/** Fecha de cobro en un mes (AAAA-MM). Si el día no existe, el último del mes. */
+export function fechaEnMes(mes, dia) {
+  const [a, m] = mes.split('-').map(Number);
+  return `${mes}-${dos(Math.min(dia, new Date(a, m, 0).getDate()))}`;
+}
+
+/** Primer mes que toca apuntar al crear o reactivar: este si el día no ha pasado. */
+export function primerMes(dia, hoy = isoLocal()) {
+  const este = hoy.slice(0, 7);
+  return fechaEnMes(este, dia) >= hoy ? este : moverMes(este, 1);
+}
+
+/**
+ * Apunta los gastos fijos que ya tocan y devuelve cuántos. Cada uno avanza su
+ * mes "siguiente", así que no se repite aunque se borre el movimiento.
+ */
+export function apuntarFijos(estado, hoy = isoLocal()) {
+  let nuevos = 0;
+  for (const f of estado.fijos ?? []) {
+    while (f.activo && fechaEnMes(f.siguiente, f.dia) <= hoy) {
+      const id = `fijo-${f.id}-${f.siguiente}`;
+      const fecha = fechaEnMes(f.siguiente, f.dia);
+      if (!estado.movimientos.some((m) => m.id === id)) {
+        estado.movimientos.push({
+          id, tipo: 'gasto', importe: f.importe, categoriaId: f.categoriaId,
+          comercio: f.nombre, fecha, creado: new Date(`${fecha}T00:00:00`).getTime(),
+        });
+        nuevos++;
+      }
+      f.siguiente = moverMes(f.siguiente, 1);
+    }
+  }
+  return nuevos;
 }
 
 // ---------- Archivo de Apple Pay: fecha hora;comercio;importe;tarjeta ----------

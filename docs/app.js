@@ -353,6 +353,10 @@ function vistaAjustes() {
       h('button', { type: 'button', class: 'secundario', onclick: () => archivo.click() }, 'Importar copia'),
       archivo,
       h('small', {}, 'El archivo contiene todos tus movimientos sin cifrar. Si lo guardas en iCloud Drive, saldrá del iPhone.')),
+    h('h2', {}, 'Gastos fijos'),
+    h('ul', { class: 'tarjeta lista' },
+      (estado.fijos ?? []).map(filaFijo),
+      h('li', {}, h('button', { type: 'button', class: 'fila enlace', onclick: () => editarFijo(null) }, '+ Añadir gasto fijo'))),
     ...grupo('gasto', 'Categorías de gasto'),
     ...grupo('ingreso', 'Categorías de ingreso'),
     h('p', { class: 'vacio' }, 'Tus datos se guardan solo en este dispositivo.'),
@@ -372,6 +376,105 @@ function ir(nombre) {
   actual = nombre;
   pintar();
   window.scrollTo(0, 0);
+}
+
+// ---------- Gastos fijos ----------
+
+const avisarFijos = (n) => avisar(n === 1 ? 'Se ha apuntado 1 gasto fijo' : `Se han apuntado ${n} gastos fijos`);
+
+/** Guarda un cambio y, de paso, apunta lo que ya toque. */
+async function cambiarFijos(modificar) {
+  let nuevos = 0;
+  const bien = await cambiar((e) => {
+    e.fijos ??= [];
+    modificar?.(e);
+    nuevos = L.apuntarFijos(e);
+  });
+  if (bien && nuevos) avisarFijos(nuevos);
+  return bien;
+}
+
+let apuntando = false;
+async function apuntarPendientes() {
+  if (apuntando || !L.apuntarFijos(structuredClone(estado))) return;
+  apuntando = true;
+  try { await cambiarFijos(); } finally { apuntando = false; }
+}
+
+function filaFijo(f) {
+  const c = categoria(f.categoriaId);
+  return h('li', {},
+    h('button', { type: 'button', class: 'fila', onclick: () => editarFijo(f.id) },
+      h('span', { class: 'icono', color: c.color, 'aria-hidden': 'true' }, c.icono),
+      h('span', { class: 'texto' },
+        h('strong', {}, f.nombre),
+        h('small', {}, f.activo ? `Día ${f.dia} · Próximo: ${L.fechaEs(L.fechaEnMes(f.siguiente, f.dia))}` : `Día ${f.dia} · Pausado`)),
+      h('span', { class: 'cifra' }, L.euros(f.importe))));
+}
+
+function editarFijo(id) {
+  const original = estado.fijos?.find((f) => f.id === id);
+  const nombre = h('input', { type: 'text', maxlength: '60', autocomplete: 'off', value: original?.nombre ?? '' });
+  const importe = h('input', {
+    type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0,00',
+    value: original ? L.importeEditable(original.importe) : '',
+  });
+  const destino = h('select', {}, deTipo('gasto').map((c) =>
+    h('option', { value: c.id, selected: c.id === original?.categoriaId }, `${c.icono} ${c.nombre}`)));
+  const hoyDia = Number(L.isoLocal().slice(8));
+  const dia = h('select', { onchange: () => verCasilla() }, Array.from({ length: 31 }, (_, i) =>
+    h('option', { value: String(i + 1), selected: i + 1 === (original?.dia ?? hoyDia) }, String(i + 1))));
+  const esteMes = h('input', { type: 'checkbox' });
+  const casilla = h('label', { class: 'casilla' }, esteMes, 'Apuntar también el de este mes');
+  // Solo tiene sentido al crearlo, si el día de este mes ya ha pasado.
+  const verCasilla = () => {
+    casilla.hidden = Boolean(original) || L.primerMes(Number(dia.value)) === L.isoLocal().slice(0, 7);
+  };
+  verCasilla();
+  const error = h('p', { class: 'error', role: 'alert' });
+
+  async function alternar() {
+    const bien = await cambiarFijos((e) => {
+      const f = e.fijos.find((x) => x.id === id);
+      f.activo = !f.activo;
+      // Al reactivar no se apuntan los meses en pausa.
+      const primero = L.primerMes(f.dia);
+      if (f.activo && f.siguiente < primero) f.siguiente = primero;
+    });
+    if (bien) hoja.close();
+  }
+
+  async function borrar() {
+    if (!confirm(`¿Borrar el gasto fijo "${original.nombre}"? Lo ya apuntado se queda.`)) return;
+    if (await cambiarFijos((e) => { e.fijos = e.fijos.filter((x) => x.id !== id); })) hoja.close();
+  }
+
+  abrirHoja(original ? 'Editar gasto fijo' : 'Nuevo gasto fijo', async () => {
+    const limpio = nombre.value.trim();
+    const centimos = L.leerImporte(importe.value);
+    if (!limpio) { error.textContent = 'Ponle un nombre.'; return false; }
+    if (!centimos) { error.textContent = 'Escribe un importe mayor que cero, por ejemplo 12,50.'; return false; }
+    const n = Number(dia.value);
+    const nuevo = {
+      id: original?.id ?? L.nuevoId(), nombre: limpio, importe: centimos, categoriaId: destino.value, dia: n,
+      activo: original?.activo ?? true,
+      siguiente: original?.siguiente ?? (!casilla.hidden && esteMes.checked ? L.isoLocal().slice(0, 7) : L.primerMes(n)),
+    };
+    return cambiarFijos((e) => {
+      const i = e.fijos.findIndex((x) => x.id === nuevo.id);
+      if (i >= 0) e.fijos[i] = nuevo;
+      else e.fijos.push(nuevo);
+    });
+  },
+  h('label', { class: 'campo' }, 'Nombre', nombre),
+  h('label', { class: 'campo' }, 'Importe (€)', importe),
+  h('label', { class: 'campo' }, 'Categoría', destino),
+  h('label', { class: 'campo' }, 'Día del mes', dia),
+  casilla,
+  error,
+  original && h('button', { type: 'button', class: 'secundario', onclick: alternar }, original.activo ? 'Pausar' : 'Reactivar'),
+  original && h('button', { type: 'button', class: 'peligro', onclick: borrar }, 'Borrar gasto fijo'));
+  if (!original) nombre.focus();
 }
 
 // ---------- Importar pagos de Apple Pay ----------
@@ -506,17 +609,20 @@ function editarCategoria(id, tipoNuevo) {
   const error = h('p', { class: 'error', role: 'alert' });
 
   const usos = estado.movimientos.filter((m) => m.categoriaId === c.id).length;
+  const usosFijos = (estado.fijos ?? []).filter((f) => f.categoriaId === c.id).length;
+  const queSeMueve = [usos && nMovimientos(usos), usosFijos && `${usosFijos} ${usosFijos === 1 ? 'gasto fijo' : 'gastos fijos'}`]
+    .filter(Boolean).join(' y ');
   const otras = deTipo(c.tipo).filter((x) => x.id !== c.id);
   const destino = h('select', {}, otras.map((x) => h('option', { value: x.id }, `${x.icono} ${x.nombre}`)));
 
   async function borrar() {
-    const aviso = usos
-      ? `¿Borrar "${original.nombre}"? ${usos === 1 ? 'Se moverá' : 'Se moverán'} ${nMovimientos(usos)} a "${otras.find((x) => x.id === destino.value).nombre}".`
+    const aviso = queSeMueve
+      ? `¿Borrar "${original.nombre}"? ${usos + usosFijos === 1 ? 'Se moverá' : 'Se moverán'} ${queSeMueve} a "${otras.find((x) => x.id === destino.value).nombre}".`
       : `¿Borrar "${original.nombre}"?`;
     if (!confirm(aviso)) return;
     const nuevoDestino = destino.value;
     const bien = await cambiar((e) => {
-      for (const m of e.movimientos) if (m.categoriaId === c.id) m.categoriaId = nuevoDestino;
+      for (const x of [...e.movimientos, ...(e.fijos ?? [])]) if (x.categoriaId === c.id) x.categoriaId = nuevoDestino;
       e.categorias = e.categorias.filter((x) => x.id !== c.id);
     });
     if (bien) hoja.close();
@@ -536,7 +642,7 @@ function editarCategoria(id, tipoNuevo) {
   h('label', { class: 'campo' }, 'Icono (un emoji)', icono),
   h('div', { class: 'campo' }, 'Color', colores),
   error,
-  original && otras.length > 0 && usos > 0 && h('label', { class: 'campo' }, `Al borrar, mover ${nMovimientos(usos)} a`, destino),
+  original && otras.length > 0 && queSeMueve && h('label', { class: 'campo' }, `Al borrar, mover ${queSeMueve} a`, destino),
   original && otras.length > 0 && h('button', { type: 'button', class: 'peligro', onclick: borrar }, 'Borrar categoría'));
   if (!original) nombre.focus();
 }
@@ -576,7 +682,10 @@ async function importar(entrada) {
     for (const k of Object.keys(e)) delete e[k];
     Object.assign(e, datos);
   });
-  if (bien) avisar('Copia importada');
+  if (bien) {
+    avisar('Copia importada');
+    await apuntarPendientes();
+  }
 }
 
 // ---------- Arranque ----------
@@ -587,12 +696,16 @@ for (const b of document.querySelectorAll('#barra [data-vista]')) {
 $('#anadir').addEventListener('click', () => editarMovimiento());
 // Al volver a la app otro día, "hoy" y el saldo se actualizan.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && estado && !hoja.open) pintar();
+  if (!document.hidden && estado && !hoja.open) {
+    pintar();
+    apuntarPendientes();
+  }
 });
 
 try {
   estado = (await cargar()) ?? L.estadoInicial();
   pintar();
+  apuntarPendientes();
 } catch {
   // Sin lectura fiable no se deja escribir, para no pisar datos existentes.
   $('#barra').hidden = true;
