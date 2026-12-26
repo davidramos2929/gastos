@@ -157,6 +157,11 @@ export function comerciosRecientes(estado, tipo, filtro = '', maximo = 6) {
 export const crearCopia = (estado) =>
   JSON.stringify({ app: 'gastos', exportado: new Date().toISOString(), datos: estado }, null, 2);
 
+// Los gastos fijos existen desde diciembre de 2026: un mes muy anterior es un archivo manipulado
+// y haría apuntar miles de movimientos de golpe.
+const PRIMER_MES_FIJOS = '2026-01';
+const MAXIMO_FIJOS = 500;
+
 /** Valida una copia entera antes de tocar nada. Lanza Error con un mensaje claro. */
 export function leerCopia(texto) {
   const mal = (motivo) => { throw new Error(motivo); };
@@ -165,6 +170,13 @@ export function leerCopia(texto) {
   if (json?.app !== 'gastos' || !json.datos) mal('El archivo no es una copia de esta app.');
   const d = json.datos;
   if (d.version !== VERSION_DATOS) mal('La copia es de una versión que no reconozco.');
+  const fecha = (x) => typeof x === 'string' && fechaValida(x);
+  const momento = (x) => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(x)
+    && fechaValida(x.slice(0, 10)) && !Number.isNaN(Date.parse(x));
+  if ((d.ultimaCopia != null && !momento(d.ultimaCopia))
+    || [d.avisoDesde, d.avisoCerrado].some((x) => x !== undefined && !fecha(x))) {
+    mal('La copia tiene una fecha dañada.');
+  }
   if (!Number.isSafeInteger(d.saldoInicial) || !Array.isArray(d.categorias) || !Array.isArray(d.movimientos)) {
     mal('La copia está incompleta.');
   }
@@ -197,12 +209,12 @@ export function leerCopia(texto) {
   // Las copias anteriores a los gastos fijos tampoco traen esta lista.
   const fijos = d.fijos ?? [];
   const idsFijos = new Set();
-  if (!Array.isArray(fijos)) mal('La copia tiene dañados los gastos fijos.');
+  if (!Array.isArray(fijos) || fijos.length > MAXIMO_FIJOS) mal('La copia tiene dañados los gastos fijos.');
   for (const f of fijos) {
     if (typeof f?.id !== 'string' || idsFijos.has(f.id) || typeof f.nombre !== 'string' || !f.nombre
       || !Number.isSafeInteger(f.importe) || f.importe <= 0 || ids.get(f.categoriaId) !== 'gasto'
       || !Number.isInteger(f.dia) || f.dia < 1 || f.dia > 31 || typeof f.activo !== 'boolean'
-      || !/^\d{4}-(0[1-9]|1[0-2])$/.test(f.siguiente)) {
+      || !/^\d{4}-(0[1-9]|1[0-2])$/.test(f.siguiente) || f.siguiente < PRIMER_MES_FIJOS) {
       mal('La copia tiene un gasto fijo dañado.');
     }
     idsFijos.add(f.id);
