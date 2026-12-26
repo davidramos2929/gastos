@@ -209,6 +209,21 @@ export function leerCopia(texto) {
   return { ...d, importados: imp, fijos };
 }
 
+// ---------- Aviso de copia de seguridad ----------
+
+const diasEntre = (desde, hasta) => (Date.parse(hasta) - Date.parse(desde)) / 86_400_000;
+
+/**
+ * Toca avisar si hay datos y han pasado más de 30 días desde la última copia
+ * (o desde "avisoDesde" si no hay ninguna). Cerrado, vuelve a los 7 días.
+ */
+export function avisoCopia(estado, hoy = isoLocal()) {
+  if (!estado.movimientos.length && !estado.fijos?.length && !estado.saldoInicial) return false;
+  const desde = estado.ultimaCopia ? isoLocal(new Date(estado.ultimaCopia)) : estado.avisoDesde;
+  if (!desde || diasEntre(desde, hoy) <= 30) return false;
+  return !(estado.avisoCerrado && diasEntre(estado.avisoCerrado, hoy) < 7);
+}
+
 // ---------- Gastos fijos ----------
 
 /** Fecha de cobro en un mes (AAAA-MM). Si el día no existe, el último del mes. */

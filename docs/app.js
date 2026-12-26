@@ -220,10 +220,18 @@ function totales(r) {
     h('div', { class: 'tarjeta' }, h('small', {}, 'Gastos'), h('strong', { class: 'gasto' }, L.euros(r.gastos))));
 }
 
-function copiaPendiente() {
-  if (!estado.movimientos.length) return false;
-  if (!estado.ultimaCopia) return estado.movimientos.length >= 10;
-  return Date.now() - Date.parse(estado.ultimaCopia) > 14 * 86_400_000;
+function recordatorioCopia() {
+  return h('section', { class: 'tarjeta recordatorio' },
+    h('p', {}, estado.ultimaCopia
+      ? `💾 Tu última copia de seguridad es del ${L.fechaEs(L.isoLocal(new Date(estado.ultimaCopia)))}.`
+      : '💾 Todavía no has hecho ninguna copia de seguridad.'),
+    h('button', { type: 'button', class: 'principal', onclick: exportar }, 'Exportar copia'),
+    h('button', { type: 'button', class: 'enlace', onclick: () => cambiar((e) => { e.avisoCerrado = L.isoLocal(); }) }, 'Cerrar aviso'));
+}
+
+/** Los 30 días sin ninguna copia cuentan desde la primera vez que se abre esta versión. */
+async function iniciarAviso() {
+  if (!estado.avisoDesde) await cambiar((e) => { e.avisoDesde = L.isoLocal(); });
 }
 
 function vistaInicio() {
@@ -236,8 +244,7 @@ function vistaInicio() {
       d.futuro !== 0 && h('small', {}, `Con fecha futura: ${L.euros(d.futuro)}`),
       h('button', { type: 'button', onclick: ajustarSaldo }, 'Ajustar saldo')),
     botonApplePay(),
-    copiaPendiente() && h('button', { type: 'button', class: 'recordatorio', onclick: () => ir('ajustes') },
-      '💾 Haz una copia de seguridad'),
+    L.avisoCopia(estado) && recordatorioCopia(),
     h('h2', {}, L.nombreMes(L.isoLocal().slice(0, 7))),
     totales(L.resumenMes(estado, L.isoLocal().slice(0, 7))),
     h('h2', {}, 'Últimos movimientos'),
@@ -684,6 +691,7 @@ async function importar(entrada) {
   });
   if (bien) {
     avisar('Copia importada');
+    await iniciarAviso();
     await apuntarPendientes();
   }
 }
@@ -705,6 +713,7 @@ document.addEventListener('visibilitychange', () => {
 try {
   estado = (await cargar()) ?? L.estadoInicial();
   pintar();
+  await iniciarAviso();
   apuntarPendientes();
 } catch {
   // Sin lectura fiable no se deja escribir, para no pisar datos existentes.
