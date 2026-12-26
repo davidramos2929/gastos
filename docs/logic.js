@@ -30,6 +30,7 @@ export function estadoInicial() {
     ultimaCopia: null,
     importados: {}, // línea de Apple Pay -> veces ya revisada
     fijos: [], // gastos que se repiten cada mes
+    cuentas: [], // saldos apuntados a mano; no se mueven con los movimientos
   };
 }
 
@@ -206,8 +207,22 @@ export function leerCopia(texto) {
     }
     idsFijos.add(f.id);
   }
-  return { ...d, importados: imp, fijos };
+  // Ni las anteriores a "Mis cuentas".
+  const cuentas = d.cuentas ?? [];
+  const idsCuentas = new Set();
+  if (!Array.isArray(cuentas)) mal('La copia tiene dañadas las cuentas.');
+  for (const c of cuentas) {
+    if (typeof c?.id !== 'string' || idsCuentas.has(c.id) || typeof c.banco !== 'string' || !c.banco
+      || !Number.isSafeInteger(c.importe) || typeof c.nota !== 'string'
+      || typeof c.actualizado !== 'string' || !fechaValida(c.actualizado)) {
+      mal('La copia tiene una cuenta dañada.');
+    }
+    idsCuentas.add(c.id);
+  }
+  return { ...d, importados: imp, fijos, cuentas };
 }
+
+export const totalCuentas = (cuentas = []) => cuentas.reduce((suma, c) => suma + c.importe, 0);
 
 // ---------- Aviso de copia de seguridad ----------
 
@@ -218,7 +233,7 @@ const diasEntre = (desde, hasta) => (Date.parse(hasta) - Date.parse(desde)) / 86
  * (o desde "avisoDesde" si no hay ninguna). Cerrado, vuelve a los 7 días.
  */
 export function avisoCopia(estado, hoy = isoLocal()) {
-  if (!estado.movimientos.length && !estado.fijos?.length && !estado.saldoInicial) return false;
+  if (!estado.movimientos.length && !estado.fijos?.length && !estado.cuentas?.length && !estado.saldoInicial) return false;
   const desde = estado.ultimaCopia ? isoLocal(new Date(estado.ultimaCopia)) : estado.avisoDesde;
   if (!desde || diasEntre(desde, hoy) <= 30) return false;
   return !(estado.avisoCerrado && diasEntre(estado.avisoCerrado, hoy) < 7);

@@ -243,6 +243,7 @@ function vistaInicio() {
       h('p', { class: d.actual < 0 ? 'negativo' : '' }, L.euros(d.actual)),
       d.futuro !== 0 && h('small', {}, `Con fecha futura: ${L.euros(d.futuro)}`),
       h('button', { type: 'button', onclick: ajustarSaldo }, 'Ajustar saldo')),
+    tarjetaCuentas(),
     botonApplePay(),
     L.avisoCopia(estado) && recordatorioCopia(),
     h('h2', {}, L.nombreMes(L.isoLocal().slice(0, 7))),
@@ -370,12 +371,12 @@ function vistaAjustes() {
   ];
 }
 
-const VISTAS = { inicio: vistaInicio, movimientos: vistaMovimientos, mes: vistaMes, ajustes: vistaAjustes };
+const VISTAS = { inicio: vistaInicio, cuentas: vistaCuentas, movimientos: vistaMovimientos, mes: vistaMes, ajustes: vistaAjustes };
 
 function pintar() {
   vista.replaceChildren(...VISTAS[actual]().filter(Boolean));
   for (const b of document.querySelectorAll('#barra [data-vista]')) {
-    b.setAttribute('aria-current', b.dataset.vista === actual ? 'page' : 'false');
+    b.setAttribute('aria-current', b.dataset.vista === (actual === 'cuentas' ? 'inicio' : actual) ? 'page' : 'false');
   }
 }
 
@@ -383,6 +384,87 @@ function ir(nombre) {
   actual = nombre;
   pintar();
   window.scrollTo(0, 0);
+}
+
+// ---------- Mis cuentas ----------
+
+const nCuentas = (n) => `${n} ${n === 1 ? 'cuenta' : 'cuentas'}`;
+
+function tarjetaCuentas() {
+  const cuentas = estado.cuentas ?? [];
+  return h('button', { type: 'button', class: 'tarjeta total-cuentas', onclick: () => ir('cuentas') },
+    h('span', { class: 'texto' },
+      h('small', {}, 'Total en mis cuentas'),
+      cuentas.length
+        ? h('strong', {}, L.euros(L.totalCuentas(cuentas)))
+        : h('span', {}, 'Añade tu primera cuenta'),
+      cuentas.length > 0 && h('small', {}, nCuentas(cuentas.length))),
+    h('span', { 'aria-hidden': 'true' }, '›'));
+}
+
+function vistaCuentas() {
+  const cuentas = estado.cuentas ?? [];
+  return [
+    h('button', { type: 'button', class: 'enlace volver', onclick: () => ir('inicio') }, '‹ Inicio'),
+    h('h1', {}, 'Mis cuentas'),
+    cuentas.length > 0 && h('div', { class: 'tarjeta bloque' },
+      h('small', {}, 'Total'),
+      h('strong', { class: 'total' }, L.euros(L.totalCuentas(cuentas)))),
+    !cuentas.length && h('p', { class: 'vacio' }, 'Todavía no has añadido ninguna cuenta.'),
+    h('ul', { class: 'tarjeta lista cuentas' },
+      cuentas.map((c) => h('li', {},
+        h('button', { type: 'button', class: 'fila', onclick: () => editarCuenta(c.id) },
+          h('span', { class: 'texto' },
+            h('strong', {}, c.banco),
+            c.nota && h('small', {}, c.nota),
+            h('small', {}, `Actualizado: ${L.fechaEs(c.actualizado)}`)),
+          h('span', { class: 'cifra' }, L.euros(c.importe))))),
+      h('li', {}, h('button', { type: 'button', class: 'fila enlace', onclick: () => editarCuenta(null) }, '+ Añadir cuenta'))),
+  ];
+}
+
+function editarCuenta(id) {
+  const original = estado.cuentas?.find((c) => c.id === id);
+  const banco = h('input', { type: 'text', maxlength: '40', autocomplete: 'off', value: original?.banco ?? '' });
+  const importe = h('input', {
+    type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0,00',
+    value: original ? L.importeEditable(Math.abs(original.importe)) : '',
+  });
+  // El teclado decimal del iPhone no tiene el signo menos.
+  const signo = h('input', { type: 'checkbox', checked: original?.importe < 0 });
+  const nota = h('input', { type: 'text', maxlength: '80', autocomplete: 'off', placeholder: 'Opcional', value: original?.nota ?? '' });
+  const error = h('p', { class: 'error', role: 'alert' });
+
+  async function borrar() {
+    if (!confirm(`¿Borrar la cuenta "${original.banco}"?`)) return;
+    if (await cambiar((e) => { e.cuentas = e.cuentas.filter((c) => c.id !== id); })) hoja.close();
+  }
+
+  abrirHoja(original ? 'Editar cuenta' : 'Nueva cuenta', async () => {
+    const nombre = banco.value.trim();
+    const valor = L.leerImporte(importe.value);
+    if (!nombre) { error.textContent = 'Escribe el nombre del banco.'; return false; }
+    if (valor === null) { error.textContent = 'Escribe un importe, por ejemplo 850,00.'; return false; }
+    const centimos = signo.checked && valor ? -valor : valor;
+    const nueva = {
+      id: original?.id ?? L.nuevoId(), banco: nombre, importe: centimos, nota: nota.value.trim(),
+      // La fecha es la del último cambio de importe.
+      actualizado: original?.importe === centimos ? original.actualizado : L.isoLocal(),
+    };
+    return cambiar((e) => {
+      e.cuentas ??= [];
+      const i = e.cuentas.findIndex((c) => c.id === nueva.id);
+      if (i >= 0) e.cuentas[i] = nueva;
+      else e.cuentas.push(nueva);
+    });
+  },
+  h('label', { class: 'campo' }, 'Banco', banco),
+  h('label', { class: 'campo' }, 'Importe (€)', importe),
+  h('label', { class: 'casilla' }, signo, 'Está en negativo'),
+  h('label', { class: 'campo' }, 'Nota (sin IBAN ni claves)', nota),
+  error,
+  original && h('button', { type: 'button', class: 'peligro', onclick: borrar }, 'Borrar cuenta'));
+  if (!original) banco.focus();
 }
 
 // ---------- Gastos fijos ----------
