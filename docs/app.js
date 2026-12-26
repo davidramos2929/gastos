@@ -1,5 +1,6 @@
 import * as L from './logic.js';
-import { cargar, guardar } from './db.js';
+import { cargar, guardar, cargarLlave, guardarLlave, borrarLlave } from './db.js';
+import { disponible, crearLlave, comprobarLlave } from './bloqueo.js';
 import { crearPdfMes } from './pdf.js';
 
 const $ = (s) => document.querySelector(s);
@@ -99,6 +100,8 @@ function abrirHoja(titulo, alGuardar, ...contenido) {
   soltarTeclado();
   hoja.replaceChildren(formulario);
   if (!hoja.open) hoja.showModal();
+  // Si algo abre un formulario con la app bloqueada, el bloqueo sigue por encima.
+  if (bloqueada) { cerrojo.close(); cerrojo.showModal(); }
 }
 
 // ---------- Alta y edición de movimientos ----------
@@ -532,6 +535,8 @@ function vistaAjustes() {
       h('button', { type: 'button', class: 'secundario', onclick: () => archivo.click() }, 'Importar copia'),
       archivo,
       h('small', {}, 'El archivo contiene todos tus movimientos sin cifrar. Si lo guardas en iCloud Drive, saldrá del iPhone.')),
+    h('h2', {}, 'Bloqueo con Face ID'),
+    ajusteBloqueo(),
     h('h2', {}, 'Gastos fijos'),
     h('ul', { class: 'tarjeta lista' },
       (estado.fijos ?? []).map(filaFijo),
@@ -540,6 +545,157 @@ function vistaAjustes() {
     ...grupo('ingreso', 'Categorías de ingreso'),
     h('p', { class: 'vacio' }, 'Tus datos se guardan solo en este dispositivo.'),
   ];
+}
+
+// ---------- Bloqueo con Face ID ----------
+
+let llave; // identificador de la llave de acceso; sin él no hay bloqueo
+let bloqueada = false;
+let pidiendo = 0; // peticiones de Face ID en marcha
+let probadoSolo = false;
+let cancelarPeticion;
+let abrirCerrojo; // resuelve la espera cuando se desbloquea
+let esperaCerrojo = Promise.resolve();
+
+const desbloqueada = () => esperaCerrojo;
+
+const errorCerrojo = h('p', { class: 'error', role: 'alert' });
+const cerrojo = h('dialog', { id: 'cerrojo', 'aria-label': 'Gastos bloqueada' },
+  h('div', {},
+    h('p', { class: 'candado', 'aria-hidden': 'true' }, '🔒'),
+    h('h2', {}, 'Gastos está bloqueada'),
+    h('button', { type: 'button', class: 'principal', onclick: () => desbloquear(true) }, 'Desbloquear con Face ID'),
+    errorCerrojo,
+    h('button', { type: 'button', class: 'enlace', onclick: () => llaveNueva() }, 'He borrado la llave: crear una nueva')));
+cerrojo.addEventListener('cancel', (e) => e.preventDefault());
+cerrojo.addEventListener('close', () => { if (bloqueada && !cerrojo.open) cerrojo.showModal(); });
+document.body.append(cerrojo);
+
+function bloquear() {
+  if (!bloqueada) {
+    bloqueada = true;
+    esperaCerrojo = new Promise((ok) => { abrirCerrojo = ok; });
+    soltarTeclado();
+    errorCerrojo.textContent = '';
+    document.body.classList.add('bloqueado');
+    cerrojo.showModal();
+    probadoSolo = false;
+    probarSolo();
+  }
+  return esperaCerrojo;
+}
+
+/** Intenta pedir Face ID sin tocar nada, una sola vez; si iOS no lo permite, queda el botón. */
+function probarSolo() {
+  if (document.hidden || probadoSolo) return;
+  probadoSolo = true;
+  desbloquear(false);
+}
+
+function abrir() {
+  if (!bloqueada) return;
+  bloqueada = false;
+  cancelarPeticion?.abort();
+  document.body.classList.remove('bloqueado');
+  cerrojo.close();
+  abrirCerrojo();
+  refrescar();
+}
+
+async function pedirFaceId(peticion) {
+  pidiendo++;
+  try {
+    return await peticion();
+  } finally {
+    pidiendo--;
+    if (document.hidden && llave) bloquear();
+  }
+}
+
+async function desbloquear(tocado) {
+  cancelarPeticion?.abort();
+  cancelarPeticion = new AbortController();
+  const { signal } = cancelarPeticion;
+  errorCerrojo.textContent = '';
+  try {
+    await pedirFaceId(() => comprobarLlave(llave, signal));
+    abrir();
+  } catch {
+    if (tocado && !signal.aborted) errorCerrojo.textContent = 'No se ha podido desbloquear. Vuelve a intentarlo.';
+  }
+}
+
+/** Para recuperar el acceso: crear la llave exige Face ID o el código de este iPhone. */
+async function llaveNueva() {
+  cancelarPeticion?.abort();
+  errorCerrojo.textContent = '';
+  try {
+    const nueva = await pedirFaceId(crearLlave);
+    await guardarLlave(nueva);
+    llave = nueva;
+    abrir();
+  } catch {
+    errorCerrojo.textContent = 'No se ha podido crear la llave. Vuelve a intentarlo; si se repite, revisa el llavero de iCloud.';
+  }
+}
+
+function ajusteBloqueo() {
+  if (!llave && !disponible()) {
+    return h('div', { class: 'tarjeta bloque' }, h('p', {}, 'Este dispositivo no permite el bloqueo.'));
+  }
+  return h('div', { class: 'tarjeta bloque' },
+    h('p', {}, llave ? 'Activado: se pide Face ID al abrir la app y al volver.' : 'Desactivado.'),
+    llave
+      ? h('button', { type: 'button', class: 'secundario', onclick: desactivarBloqueo }, 'Desactivar bloqueo')
+      : h('button', { type: 'button', class: 'secundario', onclick: activarBloqueo }, 'Activar bloqueo'),
+    h('small', {}, 'Tapa la app, pero no cifra los datos ni protege las copias o los PDF. Quien sepa el código del iPhone puede entrar.'));
+}
+
+/** En dos toques, porque iOS puede exigir un toque para cada petición de Face ID. */
+function activarBloqueo() {
+  let creada;
+  const error = h('p', { class: 'error', role: 'alert' });
+  const probar = h('button', { type: 'button', class: 'secundario', disabled: true }, '2. Probar Face ID y activar');
+  const crear = h('button', { type: 'button', class: 'principal' }, '1. Crear llave de acceso');
+  crear.addEventListener('click', async () => {
+    error.textContent = '';
+    try {
+      creada = await pedirFaceId(crearLlave);
+      crear.disabled = true;
+      probar.disabled = false;
+    } catch {
+      error.textContent = 'No se ha podido crear la llave. Vuelve a intentarlo; si se repite, revisa el llavero de iCloud.';
+    }
+  });
+  probar.addEventListener('click', async () => {
+    error.textContent = '';
+    try {
+      await pedirFaceId(() => comprobarLlave(creada));
+      await guardarLlave(creada);
+      llave = creada;
+      cerrarHoja();
+      pintar();
+      avisar('Bloqueo activado');
+    } catch {
+      error.textContent = 'La prueba ha fallado. El bloqueo sigue desactivado.';
+    }
+  });
+  abrirHoja('Activar bloqueo', null,
+    h('p', {}, 'Antes, exporta una copia de seguridad. La llave se guardará en la app Contraseñas con el nombre «Gastos».'),
+    crear, probar, error);
+}
+
+async function desactivarBloqueo() {
+  try {
+    await pedirFaceId(() => comprobarLlave(llave));
+    await borrarLlave();
+    llave = undefined;
+    abrir(); // Por si se ha salido de la app mientras se desactivaba.
+    pintar();
+    avisar('Bloqueo desactivado');
+  } catch {
+    alert('No se ha comprobado Face ID. El bloqueo sigue activado.');
+  }
 }
 
 const VISTAS = { inicio: vistaInicio, cuentas: vistaCuentas, movimientos: vistaMovimientos, mes: vistaMes, ajustes: vistaAjustes };
@@ -839,6 +995,7 @@ async function leerPagos(entrada) {
   const fichero = entrada.files[0];
   entrada.value = '';
   if (!fichero) return;
+  await desbloqueada(); // Si al elegir el archivo se ha bloqueado, espera a Face ID.
   let texto;
   try {
     texto = await fichero.text();
@@ -1000,6 +1157,7 @@ async function importar(entrada) {
   const fichero = entrada.files[0];
   entrada.value = '';
   if (!fichero) return;
+  await desbloqueada(); // Si al elegir el archivo se ha bloqueado, espera a Face ID.
   let datos;
   try {
     datos = L.leerCopia(await fichero.text());
@@ -1025,16 +1183,27 @@ for (const b of document.querySelectorAll('#barra [data-vista]')) {
   b.addEventListener('click', () => ir(b.dataset.vista));
 }
 $('#anadir').addEventListener('click', () => editarMovimiento());
-// Al volver a la app otro día, "hoy" y el saldo se actualizan.
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && estado && !hoja.open) {
+function refrescar() {
+  if (estado && !hoja.open) {
     pintar();
     apuntarPendientes();
   }
+}
+// Al volver a la app otro día, "hoy" y el saldo se actualizan.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    // Se tapa al salir, para que no se vea al volver. El propio aviso de Face ID no cuenta.
+    if (llave && !pidiendo) { probadoSolo = false; bloquear(); }
+    return;
+  }
+  if (bloqueada) { probarSolo(); return; }
+  refrescar();
 });
 
 try {
   estado = (await cargar()) ?? L.estadoInicial();
+  llave = await cargarLlave();
+  if (llave) await bloquear(); // No se pinta ningún dato hasta desbloquear.
   pintar();
   await iniciarAviso();
   apuntarPendientes();

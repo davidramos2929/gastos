@@ -1,8 +1,8 @@
 // Guarda la app en el iPhone para que funcione sin conexión.
 // IMPORTANTE: al cambiar cualquier archivo, sube el número de VERSION.
-const VERSION = 'gastos-v9';
+const VERSION = 'gastos-v10';
 const ARCHIVOS = [
-  './', 'index.html', 'styles.css', 'app.js', 'logic.js', 'pdf.js', 'db.js', 'manifest.webmanifest',
+  './', 'index.html', 'styles.css', 'app.js', 'logic.js', 'pdf.js', 'db.js', 'bloqueo.js', 'manifest.webmanifest',
   'iconos/icono-180.png', 'iconos/icono-192.png', 'iconos/icono-512.png',
 ];
 

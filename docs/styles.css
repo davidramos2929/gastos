@@ -97,6 +97,7 @@ small { color: var(--suave); font-size: 0.82rem; }
 .principal { background: var(--acento); color: var(--sobre-acento); }
 .secundario { border: 1px solid var(--acento); color: var(--acento); }
 .peligro { color: var(--peligro); background: var(--tarjeta); margin-top: 20px; }
+.secundario:disabled, .principal:disabled { opacity: 0.4; }
 .enlace { color: var(--acento); }
 .fuerte { font-weight: 700; }
 .oculto { display: none; }
@@ -125,6 +126,14 @@ dialog {
   background: var(--fondo); color: var(--texto); overflow: auto; overscroll-behavior: contain;
 }
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+
+/* Bloqueo: tapa toda la pantalla y esconde lo que haya debajo. */
+body.bloqueado > :not(#cerrojo) { visibility: hidden !important; }
+#cerrojo { position: fixed; inset: 0; width: 100%; max-width: 100%; height: 100%; max-height: 100%; margin: 0; padding: 24px; border: 0; border-radius: 0; background: var(--fondo); }
+#cerrojo[open] { display: grid; place-content: center; }
+#cerrojo div { display: grid; gap: 16px; justify-items: center; text-align: center; max-width: 320px; }
+#cerrojo .candado { font-size: 3rem; }
+#cerrojo .enlace { font-size: 0.9rem; padding: 10px; }
 dialog header {
   position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
   padding: 10px 8px; background: var(--fondo); border-bottom: 1px solid var(--linea);

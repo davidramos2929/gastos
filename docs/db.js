@@ -39,3 +39,17 @@ export async function guardar(estado) {
     tx.onabort = () => fallo(tx.error);
   });
 }
+
+// El bloqueo se guarda aparte: no va en las copias ni cambia al importarlas.
+async function operar(modo, hacer) {
+  const bd = await abrir();
+  return new Promise((ok, fallo) => {
+    const tx = bd.transaction(ALMACEN, modo);
+    const peticion = hacer(tx.objectStore(ALMACEN));
+    tx.oncomplete = () => ok(peticion.result);
+    tx.onabort = () => fallo(tx.error);
+  });
+}
+export const cargarLlave = () => operar('readonly', (a) => a.get('bloqueo'));
+export const guardarLlave = (id) => operar('readwrite', (a) => a.put(id, 'bloqueo'));
+export const borrarLlave = () => operar('readwrite', (a) => a.delete('bloqueo'));
