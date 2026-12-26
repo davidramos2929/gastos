@@ -128,7 +128,7 @@ dialog {
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 
 /* Bloqueo: tapa toda la pantalla y esconde lo que haya debajo. */
-body.bloqueado > :not(#cerrojo) { visibility: hidden !important; }
+body.tapado > :not(#cerrojo), body.bloqueado > :not(#cerrojo) { visibility: hidden !important; }
 #cerrojo { position: fixed; inset: 0; width: 100%; max-width: 100%; height: 100%; max-height: 100%; margin: 0; padding: 24px; border: 0; border-radius: 0; background: var(--fondo); }
 #cerrojo[open] { display: grid; place-content: center; }
 #cerrojo div { display: grid; gap: 16px; justify-items: center; text-align: center; max-width: 320px; }

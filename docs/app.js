@@ -698,6 +698,15 @@ async function desactivarBloqueo() {
   }
 }
 
+/*
+ * Intento de tapar los datos en la vista de apps recientes: al perder el foco, antes de
+ * pasar a segundo plano. iOS no garantiza que la imagen se tome después.
+ */
+const tapar = (si) => document.body.classList.toggle('tapado', si);
+for (const aviso of ['blur', 'pagehide']) window.addEventListener(aviso, () => { if (llave) tapar(true); });
+for (const aviso of ['focus', 'pageshow', 'pointerdown']) window.addEventListener(aviso, () => tapar(false));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tapar(false); });
+
 const VISTAS = { inicio: vistaInicio, cuentas: vistaCuentas, movimientos: vistaMovimientos, mes: vistaMes, ajustes: vistaAjustes };
 
 function pintar() {
