@@ -10,6 +10,7 @@
   --peligro: #b3261e;
   --serie-gastos: #c2571a;
   --serie-ahorro: #2a6fdb;
+  --traspaso: #2a6fdb;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -25,6 +26,7 @@
     --peligro: #ff8a80;
     --serie-gastos: #f0965a;
     --serie-ahorro: #6ea8fe;
+    --traspaso: #6ea8fe;
   }
 }
 
@@ -92,6 +94,20 @@ small { color: var(--suave); font-size: 0.82rem; }
 .pista i { display: block; height: 100%; border-radius: 0 5px 5px 0; }
 .pista i.gastos { background: var(--serie-gastos); }
 .pista i.ahorro { background: var(--serie-ahorro); }
+.modo-mes { margin-bottom: 14px; }
+.calendario { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; padding: 8px 4px; }
+.calendario > i { text-align: center; font-style: normal; font-size: 0.75rem; color: var(--suave); padding-bottom: 4px; }
+.dia { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; min-width: 0; min-height: 66px; padding: 4px 0; border: 2px solid transparent; border-radius: 10px; }
+.dia b { font-size: 0.85rem; font-weight: 600; }
+.dia.hoy b { background: var(--acento); color: var(--sobre-acento); border-radius: 99px; min-width: 1.5em; }
+.dia[aria-pressed="true"] { border-color: var(--acento); }
+.dia span { font-size: 0.66rem; line-height: 1.35; white-space: nowrap; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.dia span.largo { font-size: 0.56rem; }
+.gasto:is(.dia span, .leyenda span) { color: var(--peligro); }
+.traspaso:is(.dia span, .leyenda span) { color: var(--traspaso); }
+.por-cobrar:is(.dia span, .leyenda span) { color: var(--suave); font-style: italic; }
+.leyenda { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin: 10px 0; font-size: 0.8rem; }
+.pendiente { color: var(--suave); }
 .vacio { text-align: center; color: var(--suave); padding: 28px 16px; }
 .buscar { width: 100%; padding: 12px 16px; border-radius: 14px; border: 1px solid var(--linea); background: var(--tarjeta); }
 

@@ -11,6 +11,8 @@ let estado;
 let actual = 'inicio';
 let mes = L.isoLocal().slice(0, 7);
 let busqueda = '';
+let enCalendario = false; // "Resumen" o "Calendario" en la pestaña Mes
+let diaElegido = '';
 
 // ---------- Utilidades de pantalla ----------
 
@@ -341,13 +343,22 @@ function grafica(r) {
 }
 
 function vistaMes() {
-  const r = L.resumenMes(estado, mes);
-  const porcentaje = new Intl.NumberFormat('es-ES', { style: 'percent', maximumFractionDigits: 0 });
-  return [
+  const modo = (nombre, calendario) => h('button', {
+    type: 'button', 'aria-pressed': String(enCalendario === calendario),
+    onclick: () => { enCalendario = calendario; pintar(); },
+  }, nombre);
+  const cabecera = [
     h('div', { class: 'selector-mes' },
       h('button', { type: 'button', 'aria-label': 'Mes anterior', onclick: () => { mes = L.moverMes(mes, -1); pintar(); } }, '‹'),
       h('h1', {}, L.nombreMes(mes)),
       h('button', { type: 'button', 'aria-label': 'Mes siguiente', onclick: () => { mes = L.moverMes(mes, 1); pintar(); } }, '›')),
+    h('div', { class: 'segmentos modo-mes' }, modo('Resumen', false), modo('Calendario', true)),
+  ];
+  if (enCalendario) return [...cabecera, ...seccionCalendario()];
+  const r = L.resumenMes(estado, mes);
+  const porcentaje = new Intl.NumberFormat('es-ES', { style: 'percent', maximumFractionDigits: 0 });
+  return [
+    ...cabecera,
     desglose(L.presupuesto(estado, mes)),
     h('button', { type: 'button', class: 'secundario', onclick: exportarPdf }, 'Exportar PDF'),
     ...seccionLimites(),
@@ -365,6 +376,59 @@ function vistaMes() {
           h('small', {}, porcentaje.format(x.parte))),
         h('span', { class: 'cifra' }, L.euros(x.total)));
     })) : null,
+  ];
+}
+
+// ---------- Calendario ----------
+
+/** Importe sin "€" para que quepa en una casilla. */
+const corto = (centimos) => L.euros(centimos).replace(/\s*€/, '');
+
+function seccionCalendario() {
+  const { huecos, dias } = L.calendario(estado, mes);
+  const hoy = L.isoLocal();
+  if (!diaElegido.startsWith(mes)) diaElegido = hoy.startsWith(mes) ? hoy : '';
+  const casilla = (d) => {
+    const lineas = [
+      d.gastado && ['gasto', `−${corto(d.gastado)}`, `gastado ${L.euros(d.gastado)}`],
+      d.ingresado && ['ingreso', `+${corto(d.ingresado)}`, `ingresado ${L.euros(d.ingresado)}`],
+      d.traspasado && ['traspaso', `⇄${corto(d.traspasado)}`, `traspasado ${L.euros(d.traspasado)}`],
+      d.porCobrar.length && ['por-cobrar', corto(d.porCobrar.reduce((s, f) => s + f.importe, 0)), 'con gastos fijos por cobrar'],
+    ].filter(Boolean);
+    return h('button', {
+      type: 'button',
+      class: ['dia', d.fecha === hoy && 'hoy'].filter(Boolean).join(' '),
+      'aria-pressed': String(d.fecha === diaElegido),
+      'aria-label': [L.fechaEs(d.fecha), ...lineas.map((l) => l[2])].join(', '),
+      onclick: () => { diaElegido = d.fecha; pintar(); },
+    },
+    h('b', {}, String(Number(d.fecha.slice(8)))),
+    lineas.map(([clase, texto]) => h('span', { class: texto.length > 8 ? `${clase} largo` : clase }, texto)));
+  };
+  const elegido = dias.find((d) => d.fecha === diaElegido);
+  const filas = elegido ? [
+    ...elegido.movimientos.map(fila),
+    ...elegido.traspasos.map(filaTraspaso),
+    ...elegido.porCobrar.map((f) => {
+      const c = categoria(f.categoriaId);
+      return h('li', { class: 'fila pendiente' },
+        h('span', { class: 'icono', color: c.color, 'aria-hidden': 'true' }, c.icono),
+        h('span', { class: 'texto' }, h('strong', {}, f.nombre), h('small', {}, 'Por cobrar · Gasto fijo')),
+        h('span', { class: 'cifra' }, L.euros(f.importe)));
+    }),
+  ] : [];
+  return [
+    h('div', { class: 'tarjeta calendario' },
+      ['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((n) => h('i', { 'aria-hidden': 'true' }, n)),
+      Array.from({ length: huecos }, () => h('span')),
+      dias.map(casilla)),
+    h('p', { class: 'leyenda' },
+      [['gasto', '− Gasto'], ['ingreso', '+ Ingreso'], ['traspaso', '⇄ Traspaso'], ['por-cobrar', 'Por cobrar']]
+        .map(([clase, texto]) => h('span', { class: clase }, texto))),
+    elegido ? h('h2', {}, L.fechaEs(elegido.fecha)) : h('p', { class: 'vacio' }, 'Toca un día para ver sus movimientos.'),
+    elegido && (filas.length
+      ? h('ul', { class: 'tarjeta lista' }, filas)
+      : h('p', { class: 'vacio' }, 'No hay movimientos este día.')),
   ];
 }
 

@@ -237,6 +237,40 @@ export function evolucion(estado, hasta, hoy = isoLocal(), cuantos = 6) {
   });
 }
 
+/**
+ * Días de un mes para el calendario, cada cosa en su fecha real (la nómina, el día que se cobró).
+ * Los traspasos y los gastos fijos por cobrar no suman en lo gastado ni en lo ingresado.
+ */
+export function calendario(estado, mes, hoy = isoLocal()) {
+  const [a, m] = mes.split('-').map(Number);
+  const dias = Array.from({ length: new Date(a, m, 0).getDate() }, (_, i) => ({
+    fecha: fechaEnMes(mes, i + 1), gastado: 0, ingresado: 0, traspasado: 0,
+    movimientos: [], traspasos: [], porCobrar: [],
+  }));
+  const dia = (fecha) => (fecha.startsWith(mes) ? dias[Number(fecha.slice(8)) - 1] : null);
+  for (const x of ordenados(estado.movimientos)) {
+    const d = dia(x.fecha);
+    if (!d) continue;
+    d.movimientos.push(x);
+    if (x.tipo === 'ingreso') d.ingresado += x.importe;
+    else d.gastado += x.importe;
+  }
+  for (const t of ordenados(estado.traspasos ?? [])) {
+    const d = dia(t.fecha);
+    if (!d) continue;
+    d.traspasos.push(t);
+    d.traspasado += t.importe;
+  }
+  // Los mismos que el resumen cuenta como "por cobrar".
+  if (mes >= hoy.slice(0, 7)) {
+    for (const f of estado.fijos ?? []) {
+      if (f.activo && f.siguiente <= mes) dia(fechaEnMes(mes, f.dia)).porCobrar.push(f);
+    }
+  }
+  // Huecos antes del día 1, con semanas de lunes a domingo.
+  return { huecos: (new Date(a, m - 1, 1).getDay() + 6) % 7, dias };
+}
+
 /** Mueve el dinero entre las cuentas. Con signo -1 deshace un traspaso. */
 export function aplicarTraspaso(estado, t, signo = 1, hoy = isoLocal()) {
   for (const c of estado.cuentas) {
