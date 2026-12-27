@@ -13,6 +13,7 @@ let mes = L.isoLocal().slice(0, 7);
 let busqueda = '';
 let enCalendario = false; // "Resumen" o "Calendario" en la pestaña Mes
 let diaElegido = '';
+let mesAbierto = ''; // mes desplegado en la evolución del patrimonio
 
 // ---------- Utilidades de pantalla ----------
 
@@ -50,6 +51,8 @@ function avisar(texto) {
 async function cambiar(modificar) {
   const copia = structuredClone(estado);
   modificar(copia);
+  // Si cambian las cuentas, se actualiza la foto de este mes.
+  if (JSON.stringify(copia.cuentas) !== JSON.stringify(estado.cuentas)) L.anotarPatrimonio(copia);
   try {
     await guardar(copia);
   } catch {
@@ -837,11 +840,62 @@ function vistaCuentas() {
             h('small', {}, `Actualizado: ${L.fechaEs(c.actualizado)}`)),
           h('span', { class: 'cifra' }, L.euros(c.importe))))),
       h('li', {}, h('button', { type: 'button', class: 'fila enlace', onclick: () => editarCuenta(null) }, '+ Añadir cuenta'))),
+    ...seccionPatrimonio(),
     h('h2', {}, 'Traspasos'),
     h('ul', { class: 'tarjeta lista' },
       L.ordenados(estado.traspasos ?? []).map(filaTraspaso),
       h('li', {}, h('button', { type: 'button', class: 'fila enlace', onclick: () => editarTraspaso(null) }, '+ Añadir traspaso'))),
   ];
+}
+
+// ---------- Evolución del patrimonio ----------
+
+const conSigno = (n) => (n < 0 ? `−${L.euros(-n)}` : L.euros(n));
+
+function seccionPatrimonio() {
+  const meses = L.patrimonio(estado);
+  if (!meses.length) return [];
+  const maximo = Math.max(1, ...meses.map((m) => Math.abs(m.total ?? 0)));
+  const cambio = (n) => {
+    if (n === null) return null;
+    if (!n) return h('small', {}, 'Sin cambios');
+    return h('small', { class: n > 0 ? 'sube' : 'baja' }, `${n > 0 ? '▲ +' : '▼ −'}${L.euros(Math.abs(n))}`);
+  };
+  const fila = (m) => {
+    if (m.total === null) {
+      return h('li', { class: 'mes-patrimonio hueco' }, h('h3', {}, L.nombreMes(m.mes)), h('small', {}, 'Sin datos'));
+    }
+    const barra = h('i', { class: m.total < 0 ? 'negativo' : '' });
+    barra.style.setProperty('width', `${(Math.abs(m.total) / maximo) * 100}%`);
+    const abierto = mesAbierto === m.mes;
+    return h('li', {},
+      h('button', {
+        type: 'button', class: 'mes-patrimonio', 'aria-expanded': String(abierto),
+        onclick: () => { mesAbierto = abierto ? '' : m.mes; pintar(); },
+      },
+      h('h3', {}, L.nombreMes(m.mes), m.enCurso ? ' · En curso' : ''),
+      h('span', { class: 'cifra' }, conSigno(m.total)),
+      h('span', { class: 'pista', 'aria-hidden': 'true' }, barra),
+      cambio(m.cambio)),
+      abierto && h('div', { class: 'detalle-patrimonio' },
+        m.cuentas.map((c) => h('p', {},
+          h('span', {}, c.banco, h('small', {}, `Actualizado: ${L.fechaEs(c.actualizado)}`)),
+          h('span', { class: 'cifra' }, conSigno(c.importe)))),
+        h('button', { type: 'button', class: 'peligro', onclick: () => borrarMes(m) }, 'Borrar este mes')));
+  };
+  return [
+    h('h2', {}, 'Evolución del patrimonio'),
+    h('ul', { class: 'tarjeta lista patrimonio' }, meses.map(fila)),
+  ];
+}
+
+async function borrarMes(m) {
+  const despues = m.enCurso
+    ? 'Como es el mes en curso, se volverá a guardar con tus saldos cuando abras la app o cambies una cuenta.'
+    : 'La app no lo volverá a crear.';
+  if (!confirm(`¿Borrar ${L.nombreMes(m.mes)} del historial? ${despues}`)) return;
+  mesAbierto = '';
+  await cambiar((e) => { delete e.historial[m.mes]; });
 }
 
 const banco = (id) => estado.cuentas?.find((c) => c.id === id)?.banco ?? 'Cuenta borrada';
@@ -1271,10 +1325,15 @@ for (const b of document.querySelectorAll('#barra [data-vista]')) {
   b.addEventListener('click', () => ir(b.dataset.vista));
 }
 $('#anadir').addEventListener('click', () => editarMovimiento());
+// Al abrir o volver: guarda la foto del mes en curso, si ha cambiado.
+async function anotarMes() {
+  if (L.anotarPatrimonio(structuredClone(estado))) await cambiar((e) => { L.anotarPatrimonio(e); });
+}
+
 function refrescar() {
   if (estado && !hoja.open) {
     pintar();
-    apuntarPendientes();
+    anotarMes().then(apuntarPendientes);
   }
 }
 // Al volver a la app otro día, "hoy" y el saldo se actualizan.
@@ -1294,6 +1353,7 @@ try {
   if (llave) await bloquear(); // No se pinta ningún dato hasta desbloquear.
   pintar();
   await iniciarAviso();
+  await anotarMes();
   apuntarPendientes();
 } catch {
   // Sin lectura fiable no se deja escribir, para no pisar datos existentes.

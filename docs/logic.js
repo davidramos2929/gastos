@@ -36,6 +36,7 @@ export function estadoInicial() {
     ahorros: {}, // mes desde el que vale -> ahorro fijado cada mes
     limites: {}, // categoría -> { mes desde el que vale: límite mensual }
     pasos: [], // dinero pasado de una categoría a otra, solo para un mes
+    historial: {}, // mes -> cómo estaban las cuentas la última vez que se guardó
   };
 }
 
@@ -435,10 +436,58 @@ export function leerCopia(texto) {
     }
     idsPasos.add(p.id);
   }
-  return { ...d, importados: imp, fijos, cuentas, principal, ahorros, traspasos, limites, pasos };
+  // Ni las anteriores al historial de patrimonio.
+  const historial = d.historial ?? {};
+  if (!esObjeto(historial) || !Object.entries(historial).every(([k, filas]) => esMes(k)
+    && Array.isArray(filas) && filas.every((c) => typeof c?.id === 'string' && typeof c.banco === 'string'
+      && c.banco && Number.isSafeInteger(c.importe) && fecha(c.actualizado)))) {
+    mal('La copia tiene dañado el historial de patrimonio.');
+  }
+  return { ...d, importados: imp, fijos, cuentas, principal, ahorros, traspasos, limites, pasos, historial };
 }
 
 export const totalCuentas = (cuentas = []) => cuentas.reduce((suma, c) => suma + c.importe, 0);
+
+// ---------- Evolución del patrimonio ----------
+
+/**
+ * Guarda cómo están las cuentas en el mes de hoy. Solo toca ese mes: los pasados
+ * quedan fijos y nunca se rellenan. Devuelve si ha cambiado algo.
+ */
+export function anotarPatrimonio(estado, hoy = isoLocal()) {
+  const mes = hoy.slice(0, 7);
+  const foto = (estado.cuentas ?? []).map(({ id, banco, importe, actualizado }) => ({ id, banco, importe, actualizado }));
+  const antes = estado.historial?.[mes];
+  if (!foto.length) {
+    if (!antes) return false;
+    delete estado.historial[mes];
+    return true;
+  }
+  if (JSON.stringify(antes) === JSON.stringify(foto)) return false;
+  (estado.historial ??= {})[mes] = foto;
+  return true;
+}
+
+/**
+ * Los últimos 12 meses guardados, con los huecos que haya entre ellos sin estimar.
+ * El cambio solo se calcula si también está guardado el mes justo anterior.
+ */
+export function patrimonio(estado, hoy = isoLocal()) {
+  const historial = estado.historial ?? {};
+  const guardados = Object.keys(historial).sort().slice(-12);
+  if (!guardados.length) return [];
+  const total = (mes) => (historial[mes] ? totalCuentas(historial[mes]) : null);
+  const filas = [];
+  for (let mes = guardados[0]; mes <= guardados.at(-1); mes = moverMes(mes, 1)) {
+    const actual = total(mes);
+    const anterior = total(moverMes(mes, -1));
+    filas.push({
+      mes, total: actual, cuentas: historial[mes] ?? [], enCurso: mes === hoy.slice(0, 7),
+      cambio: actual === null || anterior === null ? null : actual - anterior,
+    });
+  }
+  return filas;
+}
 
 // ---------- Aviso de copia de seguridad ----------
 

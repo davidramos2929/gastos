@@ -108,6 +108,18 @@ small { color: var(--suave); font-size: 0.82rem; }
 .por-cobrar:is(.dia span, .leyenda span) { color: var(--suave); font-style: italic; }
 .leyenda { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin: 10px 0; font-size: 0.8rem; }
 .pendiente { color: var(--suave); }
+.mes-patrimonio { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 12px; width: 100%; padding: 10px 14px; text-align: left; }
+.mes-patrimonio h3 { font-size: 0.9rem; }
+.mes-patrimonio h3::first-letter { text-transform: uppercase; }
+.mes-patrimonio .cifra, .mes-patrimonio small { text-align: right; }
+.mes-patrimonio .pista i { background: var(--acento); }
+.mes-patrimonio .pista i.negativo { background: var(--peligro); }
+.mes-patrimonio small.sube { color: var(--ingreso); }
+.mes-patrimonio small.baja { color: var(--peligro); }
+.hueco { color: var(--suave); }
+.detalle-patrimonio { padding: 0 14px 8px; }
+.detalle-patrimonio p { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--linea); }
+.detalle-patrimonio small { display: block; }
 .vacio { text-align: center; color: var(--suave); padding: 28px 16px; }
 .buscar { width: 100%; padding: 12px 16px; border-radius: 14px; border: 1px solid var(--linea); background: var(--tarjeta); }
 
