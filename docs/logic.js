@@ -272,6 +272,32 @@ export function calendario(estado, mes, hoy = isoLocal()) {
   return { huecos: (new Date(a, m - 1, 1).getDay() + 6) % 7, dias };
 }
 
+/**
+ * Balance de un mes, con los mismos cálculos que su resumen. No guarda nada.
+ * Un mes sin movimientos ni traspasos no tiene balance ni sirve para comparar.
+ */
+export function balance(estado, mes, hoy = isoLocal()) {
+  const cifras = (cual) => {
+    const hayDatos = estado.movimientos.some((m) => mesDe(estado, m) === cual)
+      || (estado.traspasos ?? []).some((t) => t.fecha.startsWith(cual));
+    if (!hayDatos) return null;
+    const p = presupuesto(estado, cual, hoy);
+    return { sobrado: p.disponible, ingresos: p.ingresos, gastos: p.fijos + p.resto, ahorro: p.ahorro, traspasos: p.traspasos };
+  };
+  const actual = cifras(mes);
+  if (!actual) return null;
+  return {
+    actual,
+    anterior: cifras(moverMes(mes, -1)),
+    enCurso: mes === hoy.slice(0, 7),
+    porCobrar: presupuesto(estado, mes, hoy).fijosPendientes,
+    // Los gastos fijos no compiten: el alquiler saldría siempre el primero.
+    mayores: ordenados(estado.movimientos.filter((m) => m.tipo === 'gasto' && !m.id.startsWith('fijo-') && mesDe(estado, m) === mes))
+      .sort((a, b) => b.importe - a.importe).slice(0, 3),
+    limites: limitesDelMes(estado, mes, hoy).filas,
+  };
+}
+
 /** Mueve el dinero entre las cuentas. Con signo -1 deshace un traspaso. */
 export function aplicarTraspaso(estado, t, signo = 1, hoy = isoLocal()) {
   for (const c of estado.cuentas) {

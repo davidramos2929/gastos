@@ -94,7 +94,11 @@ small { color: var(--suave); font-size: 0.82rem; }
 .pista i { display: block; height: 100%; border-radius: 0 5px 5px 0; }
 .pista i.gastos { background: var(--serie-gastos); }
 .pista i.ahorro { background: var(--serie-ahorro); }
-.modo-mes { margin-bottom: 14px; }
+.segmentos.modo-mes { margin-bottom: 14px; grid-template-columns: repeat(3, 1fr); }
+.sobrado { text-align: center; }
+.sobrado small, .sobrado strong { display: block; }
+.cifra.sube { color: var(--ingreso); }
+.baja:is(.cifra, .total) { color: var(--peligro); }
 .calendario { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; padding: 8px 4px; }
 .calendario > i { text-align: center; font-style: normal; font-size: 0.75rem; color: var(--suave); padding-bottom: 4px; }
 .dia { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; min-width: 0; min-height: 66px; padding: 4px 0; border: 2px solid transparent; border-radius: 10px; }
@@ -231,6 +235,7 @@ dialog header button[type="submit"] { justify-self: end; }
 .desglose li + li { border-top: 1px solid var(--linea); }
 .desglose li:last-child { font-weight: 700; }
 .desglose small { display: block; }
+.desglose.sin-total li:last-child { font-weight: inherit; }
 .desglose + .secundario { margin-top: 12px; }
 .volver { padding: 6px 0 10px; }
 .importar { margin-top: 12px; }

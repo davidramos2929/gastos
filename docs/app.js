@@ -11,7 +11,7 @@ let estado;
 let actual = 'inicio';
 let mes = L.isoLocal().slice(0, 7);
 let busqueda = '';
-let enCalendario = false; // "Resumen" o "Calendario" en la pestaña Mes
+let modoDelMes = 'resumen'; // 'resumen', 'calendario' o 'balance'
 let diaElegido = '';
 let mesAbierto = ''; // mes desplegado en la evolución del patrimonio
 
@@ -346,20 +346,20 @@ function grafica(r) {
 }
 
 function vistaMes() {
-  const modo = (nombre, calendario) => h('button', {
-    type: 'button', 'aria-pressed': String(enCalendario === calendario),
-    onclick: () => { enCalendario = calendario; pintar(); },
+  const modo = (nombre, cual) => h('button', {
+    type: 'button', 'aria-pressed': String(modoDelMes === cual),
+    onclick: () => { modoDelMes = cual; pintar(); },
   }, nombre);
   const cabecera = [
     h('div', { class: 'selector-mes' },
       h('button', { type: 'button', 'aria-label': 'Mes anterior', onclick: () => { mes = L.moverMes(mes, -1); pintar(); } }, '‹'),
       h('h1', {}, L.nombreMes(mes)),
       h('button', { type: 'button', 'aria-label': 'Mes siguiente', onclick: () => { mes = L.moverMes(mes, 1); pintar(); } }, '›')),
-    h('div', { class: 'segmentos modo-mes' }, modo('Resumen', false), modo('Calendario', true)),
+    h('div', { class: 'segmentos modo-mes' }, modo('Resumen', 'resumen'), modo('Calendario', 'calendario'), modo('Balance', 'balance')),
   ];
-  if (enCalendario) return [...cabecera, ...seccionCalendario()];
+  if (modoDelMes === 'calendario') return [...cabecera, ...seccionCalendario()];
+  if (modoDelMes === 'balance') return [...cabecera, ...seccionBalance()];
   const r = L.resumenMes(estado, mes);
-  const porcentaje = new Intl.NumberFormat('es-ES', { style: 'percent', maximumFractionDigits: 0 });
   return [
     ...cabecera,
     desglose(L.presupuesto(estado, mes)),
@@ -367,19 +367,24 @@ function vistaMes() {
     ...seccionLimites(),
     ...seccionEvolucion(),
     r.gastos ? grafica(r) : h('p', { class: 'vacio' }, 'No hay gastos este mes.'),
-    r.gastos ? h('ul', { class: 'tarjeta lista' }, r.categorias.map((x) => {
-      const c = categoria(x.id);
-      const barra = h('i', { color: c.color });
-      barra.style.setProperty('width', `${x.parte * 100}%`);
-      return h('li', { class: 'fila' },
-        h('span', { class: 'icono', color: c.color, 'aria-hidden': 'true' }, c.icono),
-        h('span', { class: 'texto' },
-          h('strong', {}, c.nombre),
-          h('span', { class: 'barra' }, barra),
-          h('small', {}, porcentaje.format(x.parte))),
-        h('span', { class: 'cifra' }, L.euros(x.total)));
-    })) : null,
+    r.gastos ? listaCategorias(r) : null,
   ];
+}
+
+function listaCategorias(r) {
+  const porcentaje = new Intl.NumberFormat('es-ES', { style: 'percent', maximumFractionDigits: 0 });
+  return h('ul', { class: 'tarjeta lista' }, r.categorias.map((x) => {
+    const c = categoria(x.id);
+    const barra = h('i', { color: c.color });
+    barra.style.setProperty('width', `${x.parte * 100}%`);
+    return h('li', { class: 'fila' },
+      h('span', { class: 'icono', color: c.color, 'aria-hidden': 'true' }, c.icono),
+      h('span', { class: 'texto' },
+        h('strong', {}, c.nombre),
+        h('span', { class: 'barra' }, barra),
+        h('small', {}, porcentaje.format(x.parte))),
+      h('span', { class: 'cifra' }, L.euros(x.total)));
+  }));
 }
 
 // ---------- Calendario ----------
@@ -432,6 +437,61 @@ function seccionCalendario() {
     elegido && (filas.length
       ? h('ul', { class: 'tarjeta lista' }, filas)
       : h('p', { class: 'vacio' }, 'No hay movimientos este día.')),
+  ];
+}
+
+// ---------- Balance del mes ----------
+
+function seccionBalance() {
+  const b = L.balance(estado, mes);
+  if (!b) return [h('p', { class: 'vacio' }, 'No hay movimientos ni traspasos en este mes.')];
+  const { actual, anterior } = b;
+  const linea = (nombre, valor, nota) => h('li', {},
+    h('span', {}, nombre, nota && h('small', {}, nota)),
+    h('span', { class: 'cifra' }, valor));
+  // "bueno" indica si subir es buena noticia; en los traspasos no es ni buena ni mala.
+  const cambio = (nombre, clave, bueno) => {
+    const n = actual[clave] - anterior[clave];
+    const clase = !n || bueno === null ? '' : (n > 0) === bueno ? 'sube' : 'baja';
+    const texto = n ? `${n > 0 ? '▲ +' : '▼ −'}${L.euros(Math.abs(n))}` : 'Igual';
+    return h('li', {},
+      h('span', {}, nombre, h('small', {}, `Antes: ${conSigno(anterior[clave])}`)),
+      h('span', { class: `cifra ${clase}` }, texto));
+  };
+  const excedidos = b.limites.filter((f) => f.queda < 0);
+  const gastos = L.resumenMes(estado, mes);
+  return [
+    h('div', { class: 'tarjeta bloque sobrado' },
+      h('small', {}, `Lo que ha sobrado${b.enCurso ? ' · En curso' : ''}`),
+      h('strong', { class: actual.sobrado < 0 ? 'total baja' : 'total' }, conSigno(actual.sobrado))),
+    h('h2', {}, 'El mes'),
+    h('ul', { class: 'tarjeta desglose sin-total' },
+      linea('Ingresos', L.euros(actual.ingresos)),
+      linea('Gastos', L.euros(actual.gastos), b.porCobrar ? `${L.euros(b.porCobrar)} por cobrar` : null),
+      linea('Ahorro', L.euros(actual.ahorro)),
+      linea('Traspasos', L.euros(actual.traspasos))),
+    h('h2', {}, 'Frente al mes anterior'),
+    anterior
+      ? h('ul', { class: 'tarjeta desglose sin-total comparacion' },
+        cambio('Ingresos', 'ingresos', true),
+        cambio('Gastos', 'gastos', false),
+        cambio('Ahorro', 'ahorro', true),
+        cambio('Traspasos', 'traspasos', null),
+        cambio('Lo que ha sobrado', 'sobrado', true))
+      : h('p', { class: 'vacio' }, 'Sin datos del mes anterior.'),
+    h('h2', {}, 'Categorías con más gasto'),
+    gastos.gastos ? listaCategorias(gastos) : h('p', { class: 'vacio' }, 'No hay gastos apuntados.'),
+    h('h2', {}, 'Tus 3 gastos más grandes'),
+    b.mayores.length ? lista(b.mayores) : h('p', { class: 'vacio' }, 'No hay gastos, aparte de los fijos.'),
+    h('h2', {}, 'Límites'),
+    excedidos.length
+      ? h('ul', { class: 'tarjeta lista' }, excedidos.map((f) => h('li', { class: 'fila' },
+        h('span', { class: 'icono', color: categoria(f.id).color, 'aria-hidden': 'true' }, categoria(f.id).icono),
+        h('span', { class: 'texto' },
+          h('strong', {}, categoria(f.id).nombre),
+          h('small', {}, `Límite: ${L.euros(f.limite)}`)),
+        h('span', { class: 'cifra baja' }, `Pasado en ${L.euros(-f.queda)}`))))
+      : h('p', { class: 'vacio' }, b.limites.length ? 'No te has pasado de ningún límite.' : 'No hay límites puestos este mes.'),
   ];
 }
 
